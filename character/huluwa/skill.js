@@ -785,7 +785,7 @@ const skill = {
     hlw_wudishenqu: {
         audio: 2,
         trigger: { player: 'damageBegin' },
-        lock: true,
+        locked: true,
         forced: true,
         filter: function (event, player) {
             return event.num > 1;
@@ -795,8 +795,8 @@ const skill = {
             player.chat('铜头铁臂，刀枪不入！内耗不算!');
         },
         mod: {
-            maxHandcard: function (player) {
-                return Math.floor(player.hp / 2);
+            maxHandcard: function (player, num) {
+                return num + Math.floor(player.hp / 2);
             }
         },
         group: ['hlw_wudishenqu_cost'],

@@ -15,8 +15,8 @@ const skill = {
 		intro: {
 			content: "limited",
 		},
-		init: function (player) {
-			player.storage[i] = false;
+		init: function (player, skill) {
+			player.storage[skill] = false;
 		},
 		content: function () {
 			'step 0'

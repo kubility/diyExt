@@ -996,21 +996,15 @@ const skill = {
 				filter: function (event, player) {
 					return !player.countCards('h', 'sha') && !player.storage.yingbian;
 				},
-				content: function () {
-					'step 0'
-					player.chooseBool(get.prompt("yingbian"), "是否发动“应变【阳】”，制衡所有手牌，免疫此次伤害")
-
-					'step 1'
-					var cc = player.countCards('h');
-					if (result.bool) {
-						trigger.cancel();
-						player.logSkill("yingbian_1");
-						player.chooseToDiscard(player.countCards('h'), true);
-						player.draw(cc);
-						player.changeZhuanhuanji('yingbian');
-
-
-					}
+				content: async function (event, trigger, player) {
+					const ask = await player.chooseBool(get.prompt("yingbian"), "是否发动“应变【阳】”，制衡所有手牌，免疫此次伤害").forResult();
+					if (!ask.bool) return;
+					trigger.cancel();
+					player.logSkill("yingbian_1");
+					const discarded = await player.chooseToDiscard(player.countCards('h'), true).forResult();
+					const count = discarded.cards ? discarded.cards.length : 0;
+					if (count) await player.draw(count);
+					player.changeZhuanhuanji('yingbian');
 				},
 				sub: true,
 			},
@@ -1023,19 +1017,15 @@ const skill = {
 				filter: function (event, player) {
 					return !player.countCards('h', 'shan') && player.storage.yingbian == true;
 				},
-				content: function () {
-					'step 0'
-					player.chooseBool(get.prompt("yingbian"), "是否发动“应变【阴】”，制衡所有手牌，免疫此次伤害")
-					'step 1'
-					if (result.bool) {
-						trigger.cancel();
-						var cc = player.countCards('h');
-						player.logSkill("yingbian_2");
-						player.chooseToDiscard(player.countCards('h'), true);
-						player.draw(cc);
-						player.changeZhuanhuanji('yingbian');
-
-					}
+				content: async function (event, trigger, player) {
+					const ask = await player.chooseBool(get.prompt("yingbian"), "是否发动“应变【阴】”，制衡所有手牌，免疫此次伤害").forResult();
+					if (!ask.bool) return;
+					trigger.cancel();
+					player.logSkill("yingbian_2");
+					const discarded = await player.chooseToDiscard(player.countCards('h'), true).forResult();
+					const count = discarded.cards ? discarded.cards.length : 0;
+					if (count) await player.draw(count);
+					player.changeZhuanhuanji('yingbian');
 				},
 				sub: true,
 			},
@@ -1482,7 +1472,7 @@ const skill = {
 			return true;
 		},
 		content: async function (event, trigger, player) {
-			player.logSkill("melonsellersgacheng");
+			player.logSkill("melonscalesgacheng");
 			await player.loseHp();
 			let cardResult;
 			if (!player.storage.melonscalesgacheng == true) {
@@ -1534,18 +1524,18 @@ const skill = {
 			}
 			return true;
 		},
-		content: function (trigger, player, event) {
+		content: function (event, trigger, player) {
 			player.logSkill("melonsellersfanga");
 			var cm = player.countMark("melonstallgatan");
-			var targets = trigger._targets || trigger.targets;
-			var card = game.createCard(trigger.card.name, trigger.card.suit, trigger.card.number, trigger.card.nature);
+			var targets = event._targets || event.targets;
+			var card = game.createCard(event.card.name, event.card.suit, event.card.number, event.card.nature);
 			for (var i = 0; i < cm; i++) {
 				if (!targets[0].isIn()) { break; }
-				if (!trigger.targets[0].isAlive()) { break; }
-				if (!player.canUse({ name: trigger.card.name }, trigger.targets[0], false, false)) {
+				if (!event.targets[0].isAlive()) { break; }
+				if (!player.canUse({ name: event.card.name }, event.targets[0], false, false)) {
 					break;
 				}
-				player.useCard(card, (trigger._targets || trigger.targets).slice(0));
+				player.useCard(card, (event._targets || event.targets).slice(0));
 			}
 		},
 	},
@@ -1704,6 +1694,7 @@ const skill = {
 		},
 		content: async function (event, trigger, player) {
 			await player.chooseToDiscard('h', player.countDiscardableCards(player, 'h'), true).forResult();
+			const target = event.targets[0];
 			const result = await target.judge("炮袭", function (card) {
 				if (get.suit(card) == 'heart') {
 					return -4;
@@ -1711,9 +1702,9 @@ const skill = {
 				return 0;
 			}).forResult();
 			if (result.bool === false) {
-				target.damage('fire', 2, player);
+				await target.damage(2, 'fire', player);
 			} else {
-				target.damage('fire', 1, player);
+				await target.damage(1, 'fire', player);
 			}
 		},
 		ai: {
@@ -1741,6 +1732,7 @@ const skill = {
 			});
 		},
 		content: async function (event, trigger, player) {
+			const target = event.targets[0];
 			const compareResult = await player.chooseToCompare(target).forResult();
 			if (compareResult.bool && target.countCards('he')) {
 				const cardResult = await target.chooseCard(true, 'he', function (card) {
@@ -1749,7 +1741,7 @@ const skill = {
 					return -get.value(card);
 				}).forResult();
 				if (cardResult && cardResult.cards && cardResult.cards.length) {
-					target.give(cardResult.cards, player);
+					await target.give(cardResult.cards, player);
 				}
 			}
 		},
@@ -1771,10 +1763,10 @@ const skill = {
 		},
 		content: async function (event, trigger, player) {
 			if (player.hp < player.maxHp) {
-				player.recover();
+				await player.recover();
 				game.log(player, '发动', '【逢源】', '回复1点体力');
 			} else {
-				player.draw();
+				await player.draw();
 				game.log(player, '发动', '【逢源】', '摸了1张牌');
 			}
 		},

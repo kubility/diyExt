@@ -5,7 +5,7 @@ const character = {
 		sex: "male",
 		group: "huluwa",
 		hp: 4,
-		skills: ["hlw_bashanhe", "hlw_jurentai"],
+		skills: ["hlw_libashanhe", "hlw_jurentai"],
 	},
 	// 二娃（橙娃）
 	"二娃": {

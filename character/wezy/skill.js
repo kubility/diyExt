@@ -151,9 +151,8 @@ const skill = {
 					},
 					selectTarget: function (card, player, range) {
 						if (card.name === 'sha') {
-							return range + 1;
+							range[1]++;
 						}
-						return range;
 					},
 				},
 				trigger: {
@@ -562,7 +561,9 @@ const skill = {
 		content: async function (event, trigger, player) {
 			player.say('犯我中华者，虽远必诛！');
 			await player.recover(1);
-			await player.damage(game.filterPlayer(target => target !== player && target.isIn()), 'fire');
+			for (const target of game.filterPlayer(i => i !== player && i.isIn())) {
+				await target.damage(1, 'fire', player);
+			}
 			player.awakenSkill('wezy_zhanlang_paoxiao');
 			player.storage.wezy_zhanlang_awakened = true;
 			player.addSkill('wezy_zhanlang_paoxiao_damage');
@@ -602,7 +603,7 @@ const skill = {
 		audio: "ext:搬山道士/audio/skill:2",
 		trigger: { target: "useCardToTargeted" },
 		forced: true,
-		filter: function (event, trigger, player) {
+		filter: function (event, player) {
 			return event.player != player && get.tag(event.card, "damage");
 		},
 		content: async function (event, trigger, player) {
@@ -813,7 +814,7 @@ const skill = {
 						return num + 3;  // 攻击范围+1
 					},
 					selectTarget: function (card, player, range) {
-						return range + 2;
+						range[1] += 2;
 					},
 				},
 			},
@@ -988,12 +989,11 @@ const skill = {
 
 			if (player.hasSkill('qun_tuite')) {
 				await player.draw(3);
-				const sha = await player.chooseCard('h', true, '选择一张牌作为火杀').forResult();
-				if (sha.bool) {
-					const targets = game.filterPlayer(i => i !== player);
-					for (const target of targets) {
-						await target.damage(1, 'fire');
-					}
+				const targets = game.filterPlayer(i => i !== player && i.isIn());
+				const sha = { name: 'sha', nature: 'fire', isCard: true };
+				const usable = targets.filter(t => player.canUse(sha, t, false, false));
+				if (usable.length) {
+					await player.useCard(sha, usable, 'noai').set('addCount', false);
 				}
 			} else {
 				player.addSkill('qun_tuite');
@@ -1130,11 +1130,9 @@ const skill = {
 					return player.storage.qun_youshang_friend;
 				},
 				content: async function (event, trigger, player) {
-					const friends = game.findPlayer(player => player.playerid === player.storage.qun_youshang_friend);
-					if (friends && friends.length > 0) {
-						for (const friend of friends) {
-							friend.unmarkSkill('qun_youshang');
-						}
+					const friend = game.findPlayer(p => p.playerid === player.storage.qun_youshang_friend);
+					if (friend) {
+						friend.unmarkSkill('qun_youshang');
 					}
 					delete player.storage.qun_youshang_friend;
 				},
@@ -1177,17 +1175,16 @@ const skill = {
 			if (suit === 'heart') {
 				const choices = ['摸两张牌', '回复1点体力', '本回合使用的下一张牌无视距离'];
 				const choice = await player.chooseControl(choices).set('prompt', '选择一项效果').forResult();
-				const lucky = Math.random() < 0.5 ? player : target;
 				if (choice.control === '摸两张牌') {
-					await lucky.draw(2);
+					await player.draw(2);
 				} else if (choice.control === '回复1点体力') {
-					if (lucky.hp === lucky.maxHp) {
-						await lucky.gainMaxHp();
+					if (player.hp === player.maxHp) {
+						await player.gainMaxHp();
 					} else {
-						await lucky.recover();
+						await player.recover();
 					}
 				} else if (choice.control === '本回合使用的下一张牌无视距离') {
-					lucky.addTempSkill('qun_ok_range', { player: 'phaseUseEnd' });
+					player.addTempSkill('qun_ok_range', { player: 'phaseUseEnd' });
 				}
 			} else if (suit === 'spade') {
 				if (target.countCards('h') > 0) {
@@ -1199,8 +1196,8 @@ const skill = {
 				target.addTempSkill('qun_ok_invalid', { player: 'phaseUseEnd' });
 				player.say('Are you Not OK?');
 			} else {
-				player.draw();
-				target.draw();
+				await player.draw();
+				await target.draw();
 				player.say('Hmm...');
 			}
 		},
@@ -1211,7 +1208,7 @@ const skill = {
 					return 1;
 				},
 				target: function (player, target) {
-					const friend = game.findPlayer(player => player.playerid === player.storage.qun_youshang_friend);
+					const friend = game.findPlayer(p => p.playerid === player.storage.qun_youshang_friend);
 					if (friend && target === friend) {
 						return 2;
 					}
@@ -1377,8 +1374,8 @@ const skill = {
 		trigger: {
 			player: "judgeEnd",
 		},
-		filter: function (event, trigger, player) {
-			const friend = game.findPlayer(player => player.playerid === player.storage.qun_youshang_friend);
+		filter: function (event, player) {
+			const friend = game.findPlayer(p => p.playerid === player.storage.qun_youshang_friend);
 			return friend && event.result.suit === 'heart';
 		},
 		forced: true,

@@ -286,13 +286,11 @@ const skill = {
 			return player.hp <= 3;
 		},
 		content: async function (event, trigger, player) {
-			if (player.hp <= 2) {
+			if (player.hp <= 3) {
 				player.removeSkill('zhanlan659');
 				await player.loseHp();
 				await player.draw(2);
 				player.removeSkill('pofang224');
-			} else {
-				return;
 			}
 		},
 	},
