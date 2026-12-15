@@ -804,25 +804,24 @@ const skill = {
 			boost: {
 				charlotte: true,
 				mod: {
+					// 描述：红桃「武器效果翻倍（卡牌使用次数+1）」
 					cardUsable: function (card, player, num) {
 						if (card.name === 'sha') {
-							return Infinity;  // 杀可以无限使用
+							return num + 1;
 						}
 						return num;
-					},
-					attackRange: function (player, num) {
-						return num + 3;  // 攻击范围+1
-					},
-					selectTarget: function (card, player, range) {
-						range[1] += 2;
 					},
 				},
 			},
 			weak: {
 				charlotte: true,
 				mod: {
-					attackRange: function (player, num) {
-						return 0;  // 攻击范围-1
+					// 描述：黑桃「武器效果减半（卡牌使用次数-1）」
+					cardUsable: function (card, player, num) {
+						if (card.name === 'sha') {
+							return num - 1;
+						}
+						return num;
 					},
 				},
 			},

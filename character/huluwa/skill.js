@@ -228,19 +228,24 @@ const skill = {
             return true; // 其他伤害触发
         },
         content: async function (event, trigger, player) {
-            if (player.countCards('he') > 0) {
-                const result = await player.chooseToDiscard('he', '是否弃置一张装备牌使用伤害-1？').forResult();
-                if (result.bool) {
-                    trigger.num--;
-                }
+            // 描述限定「弃置一张装备牌」，需带 equip 筛选，不能只写 'he'
+            const hasEquip = player.getCards('he', function (card) {
+                return get.type(card) === 'equip';
+            }).length > 0;
+            if (!hasEquip) return; // 无装备牌时不能弹空选择框
+            const result = await player.chooseToDiscard('是否弃置一张装备牌减少伤害并令全场挂闪电？', 'he', function (card) {
+                return get.type(card) === 'equip';
+            }).forResult();
+            if (result.bool) {
+                trigger.num--;
+                // 发动成功后才令全场挂闪电
+                game.players.forEach(function (target) {
+                    if (!target.hasJudge('shandian')) {
+                        var shandian = game.createCard('shandian', 'spade', 1);
+                        target.addJudge(shandian);
+                    }
+                });
             }
-            // 全场挂闪电
-            game.players.forEach(function (target) {
-                if (!target.hasJudge('shandian')) {
-                    var shandian = game.createCard('shandian', 'spade', 1);
-                    target.addJudge(shandian);
-                }
-            });
         },
         ai: {
             order: 9,
@@ -309,21 +314,17 @@ const skill = {
         filter: function (event, player) {
             return event.card && get.color(event.card) === 'red';
         },
-        content: async function (event, trigger, player) {
+		content: async function (event, trigger, player) {
             const target = event.target;
             if (!target || !target.isAlive()) return;
-            // 直接使用 chooseCard 检查并选择装备牌
-            const result = await target.chooseCard('he', true, function (card) {
+            // 描述为「随机弃置一张装备牌」：随机取，而非让目标自己选
+            const equips = target.getCards('he', function (card) {
                 return get.type(card) === 'equip';
-            }, '选择一张装备牌弃置').set('ai', function (card) {
-                return -get.value(card);
-            }).forResult();
-
-            if (result.bool && result.cards.length > 0) {
-                // 有装备：弃置选择的装备牌
-                await target.discard(result.cards);
+            });
+            if (equips.length > 0) {
+                await target.discard(equips.randomGet());
             } else {
-                // 无装备：弃置全部手牌
+                // 无装备：清空手牌
                 const handCards = target.getCards('h');
                 if (handCards.length > 0) {
                     await target.discard(handCards);
@@ -477,7 +478,8 @@ const skill = {
         audio: 2,
         enable: 'phaseUse',
         filter: function (event, player) {
-            return event.player != player && !player.storage.shouyao_used;
+            // 主动技 filter 只判断是否可发动；event.player 恒为技能主人，不能拿来做敌我判断
+            return !player.storage.shouyao_used;
         },
         content: async function (event, trigger, player) {
             // 选择目标
@@ -701,8 +703,9 @@ const skill = {
                     }
                     break;
                 case 5: // 六娃之力
-                    // 本回合不能成为其他角色使用牌的目标
-                    player.addTempSkill('hlw_yinshen_effect', { player: 'phaseBegin' });
+                    // 描述为「本回合」：本技能在 phaseUseBegin 触发，须在本回合结束时移除，
+                    // 不能用 phaseBegin（本回合该时机已过，会拖到下回合）。
+                    player.addTempSkill('hlw_yinshen_effect', { player: 'phaseEnd' });
                     break;
                 case 6: // 七娃之力
                     const targets6 = await player.chooseTarget('获得一名角色一张牌并令其翻面', true).forResult();
@@ -768,9 +771,9 @@ const skill = {
         animationColor: 'orange',
         content: async function (event, trigger, player) {
             player.chat('七心归一，葫芦镇魂！');
-            // 对除了自己以外所有人造成伤害
+            // 描述为「所有敌方角色」：按势力敌对判断，而非无差别伤害其他所有人
             const others = game.filterPlayer(function (p) {
-                return p !== player;
+                return p !== player && p.group !== player.group;
             });
             for (const other of others) {
                 await other.damage(2, 'unreal', 'nohujia');
@@ -833,38 +836,125 @@ const skill = {
     },
 
     // ==================== 老爷子技能 ====================
+    // 飞斧：按描述实现「扔斧(视为对应属性杀) → 命中留斧伤标记 → 目标回合结束打闪/受属性伤害 → 回收飞斧」
+    // 6 柄飞斧按属性存于 player.storage.feifu_axes；扔出即从库存移除，结算后按属性归位；库存空则无法再扔。
     hlw_feifu: {
         audio: "ext:搬山道士/audio/skill:1",
-        trigger: { global: "phaseBegin" },
+        trigger: {
+            global: ['phaseBegin', 'phaseEnd'],
+            source: 'damageEnd'
+        },
         filter: function (event, player) {
-            return event.player != player;
+            // 首次使用时初始化 6 柄飞斧（filter 需无副作用判断，初始化只做一次）
+            if (!player.storage.feifu_axes) {
+                player.storage.feifu_axes = ['fire', 'ice', 'thunder', 'poison', 'kami', 'stab'];
+            }
+            if (event.name == 'phaseBegin') {
+                // 其他角色回合开始时，且手里还有飞斧
+                return event.player != player && player.storage.feifu_axes.length > 0;
+            }
+            if (event.name == 'damageEnd') {
+                // 飞斧杀造成伤害（卡上打了 feifuNature 标记）
+                return event.card && event.card.storage && !!event.card.storage.feifuNature;
+            }
+            if (event.name == 'phaseEnd') {
+                // 目标回合结束：场上有扔给该目标、尚未结算回收的飞斧
+                const thrown = player.storage.feifu_thrown || [];
+                return thrown.some(function (a) { return a.target === event.player; });
+            }
+            return false;
         },
         content: async function (event, trigger, player) {
-            const target = trigger.player;
-            const selectedAxe = ['fire', 'ice', 'thunder', 'poison', 'kami', 'stab'][Math.floor(Math.random() * 6)];
             const natureNames = {
                 'fire': '火', 'ice': '冰', 'thunder': '雷',
                 'poison': '毒', 'kami': '神', 'stab': '刺'
             };
 
-            player.logSkill('hlw_feifu', target);
-            player.chat('吃我一记' + natureNames[selectedAxe] + '斧！');
+            // ① 其他角色回合开始：选择扔出一柄飞斧
+            if (trigger.name == 'phaseBegin') {
+                const target = trigger.player;
+                const axes = player.storage.feifu_axes;
+                if (!target || !target.isAlive() || !axes.length) return;
+                const will = await player.chooseBool('是否向' + get.translation(target) + '扔出一柄飞斧？').forResultBool();
+                if (!will) return;
 
-            const suits = ['club', 'heart', 'diamond', 'spade'];
-            const ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-            const card = game.createCard('sha',
-                suits[Math.floor(Math.random() * suits.length)],
-                ranks[Math.floor(Math.random() * ranks.length)],
-                selectedAxe
-            );
-            await player.useCard(card, target, false);
+                // 随机取一柄，从库存移除并记录为「飞行中」
+                const idx = Math.floor(Math.random() * axes.length);
+                const nature = axes.splice(idx, 1)[0];
+                if (!player.storage.feifu_thrown) player.storage.feifu_thrown = [];
+                player.storage.feifu_thrown.push({ nature: nature, target: target });
+
+                player.logSkill('hlw_feifu', target);
+                player.chat('吃我一记' + natureNames[nature] + '斧！');
+
+                const suits = ['club', 'heart', 'diamond', 'spade'];
+                const ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+                const card = game.createCard('sha',
+                    suits[Math.floor(Math.random() * suits.length)],
+                    ranks[Math.floor(Math.random() * ranks.length)],
+                    nature
+                );
+                card.storage.feifuNature = nature;
+                await player.useCard(card, target, false);
+            }
+
+            // ② 飞斧杀造成伤害：目标获得对应属性的「斧伤」标记
+            else if (trigger.name == 'damageEnd') {
+                const target = trigger.player;
+                const nature = trigger.card.storage.feifuNature;
+                if (!target || !target.isAlive()) return;
+                if (!target.storage.feifu_wounds) target.storage.feifu_wounds = [];
+                target.storage.feifu_wounds.push({ nature: nature });
+                target.addMark('hlw_feifu_axe', 1, false);
+                game.log(target, '获得了', '#g【斧伤·' + natureNames[nature] + '】');
+            }
+
+            // ③ 目标回合结束：逐个结算斧伤（打闪则免伤移除，否则受对应属性伤害），再回收飞斧
+            else if (trigger.name == 'phaseEnd') {
+                const target = trigger.player;
+                const thrown = player.storage.feifu_thrown || [];
+                const mine = thrown.filter(function (a) { return a.target === target; });
+                const wounds = target.storage.feifu_wounds || [];
+
+                for (const wound of wounds.slice()) {
+                    const result = await target.chooseToRespond({
+                        filterCard: function (card, p, evt) {
+                            return get.name(card) == 'shan' && lib.filter.cardRespondable(card, p, evt);
+                        },
+                        prompt: '斧伤·' + natureNames[wound.nature] + '：请打出一张【闪】，否则受到1点' + natureNames[wound.nature] + '属性伤害',
+                        ai: function () { return 1 + Math.random(); }
+                    }).forResult();
+                    if (!result.bool) {
+                        await target.damage(1, wound.nature, player);
+                    }
+                    wounds.remove(wound);
+                    target.removeMark('hlw_feifu_axe', 1, false);
+                }
+
+                // 回收本回合扔给该目标的所有飞斧（命中与否都归位）
+                for (const axe of mine.slice()) {
+                    if (!player.storage.feifu_axes) player.storage.feifu_axes = [];
+                    player.storage.feifu_axes.push(axe.nature);
+                    thrown.remove(axe);
+                }
+            }
         },
         ai: {
             order: 8,
             result: {
-                player: function (player, event) {
-                    return event.player !== player ? 1 : 0;
-                }
+                // result.player 签名是 (player, target, card, linking)，第二个参数不是 event；
+                // 触发条件（只对他人回合扔）已由 filter 保证，这里直接给固定收益即可。
+                player: 1
+            }
+        }
+    },
+    // 斧伤：飞斧命中后留在目标身上的标记（纯标记载体，供 addMark 显示）
+    hlw_feifu_axe: {
+        mark: true,
+        charlotte: true,
+        intro: {
+            content: function () {
+                return get.translation('hlw_feifu_axe_info');
             }
         }
     },

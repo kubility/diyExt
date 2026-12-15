@@ -136,12 +136,27 @@ const skill = {
 		audioname: ["re_zhangfei", "guanzhang", "xiahouba"],
 		equipSkill: true,
 		trigger: {
-			player: "shaMiss",
+			player: ["shaMiss", "phaseEnd"],
+			source: "damageEnd",
 		},
 		forced: true,
+		filter: function (event, player) {
+			// 杀被闪：加“咆”；因杀造成伤害 / 回合结束：清理残留的“咆”
+			if (event.name == 'shaMiss') return true;
+			if (event.name == 'phaseEnd') return player.countMark('olpaoxiao2') > 0;
+			// damageEnd（source=你造成伤害）：只清理由【杀】造成的伤害所产生的“咆”
+			return event.card && get.name(event.card) == 'sha' && player.countMark('olpaoxiao2') > 0;
+		},
 		content: async function (event, trigger, player) {
-			player.addTempSkill('olpaoxiao2');
-			player.addMark('olpaoxiao2', 1, false);
+			// 注意：content 里 event 是技能自身事件，trigger 才是触发事件；
+			// 须用 trigger.name 判断，不能用 event.name（后者恒为技能名）
+			if (trigger.name == 'shaMiss') {
+				player.addTempSkill('olpaoxiao2');
+				player.addMark('olpaoxiao2', 1, false);
+			} else {
+				// olpaoxiao2 已在 damageBegin1 按“咆”数加伤，此处按描述弃置所有“咆”
+				player.removeMark('olpaoxiao2', player.countMark('olpaoxiao2'));
+			}
 		},
 		mod: {
 			cardUsable: function (card, player, num) {
@@ -222,9 +237,12 @@ const skill = {
 		},
 		content: async function (event, trigger, player) {
 			event.washed = false;
-			lib.onwash.push(lib.skill.fuzhu.onWash);
-			event.total = game.players.length + game.dead.length;
-			event.total--;
+			// 自定义 onWash，避免借用 fuzhu 的回调（其内部 getParent('fuzhu') 在本技能找不到父事件）
+			const onWash = function () {
+				event.washed = true;
+				return 'remove';
+			};
+			lib.onwash.push(onWash);
 			var card = get.cardPile2(function (card) {
 				return card.name == 'sha' && player.canUse(card, trigger.player, false);
 			});
@@ -233,6 +251,8 @@ const skill = {
 				game.updateRoundNumber();
 				await player.useCard(card, [trigger.player], false);
 			}
+			// 用完立即清理，防止洗牌回调泄漏与反复触发
+			lib.onwash.remove(onWash);
 		},
 		ai: {
 			threaten: 3,
@@ -520,7 +540,7 @@ const skill = {
 			nofire: true,
 			effect: {
 				target: function (card, player, target, current) {
-					if (get.tag(card, 'fireDamage' && 'thunderDamage')) return 'zerotarget';
+					if (get.tag(card, 'fireDamage') || get.tag(card, 'thunderDamage')) return 'zerotarget';
 				},
 			},
 		},
@@ -574,7 +594,8 @@ const skill = {
 		content: async function (event, trigger, player) {
 			player.recover();
 			var card = get.cardPile(function (card) {
-				return get.type(card, 'equip') == 'trick';
+				// 'trick' 折算会把延时锦囊(delay)一并算作锦囊，符合描述"获得一张锦囊牌"
+				return get.type(card, 'trick') == 'trick';
 			});
 			if (card) {
 				await player.gain(card, 'gain2');
@@ -655,22 +676,33 @@ const skill = {
 	jiangdongtiebi_skill: {
 		equipSkill: true,
 		trigger: {
-			player: "damageEnd",
+			source: "damageEnd",
+		},
+		filter: function (event, player) {
+			return event.card && get.name(event.card) == 'sha' && event.player && event.player.isIn() && !event.player.isTurnedOver();
 		},
 		content: async function (event, trigger, player) {
-			if (trigger.source && !trigger.source.isTurnOver()) {
-				await trigger.source.turnOver(true);
+			const result = await player.chooseBool('是否令' + get.translation(trigger.player) + '翻面？').forResult();
+			if (result.bool && trigger.player.isIn() && !trigger.player.isTurnedOver()) {
+				await trigger.player.turnOver(true);
 			}
 		},
 	},
 
 	shizhanyangwei_skill: {
 		equipSkill: true,
+		locked: true,
+		forced: true,
 		trigger: {
 			global: "dying",
 		},
+		filter: function (event, player) {
+			// 锁定技，只对其他角色的濒死负责；自己濒死不触发，避免自杀
+			return event.player != player;
+		},
 		content: async function (event, trigger, player) {
-			await trigger.player.die();
+			// 传死因，保留 dying 事件的 reason（对齐官方 sclwansha）
+			await trigger.player.die(trigger.reason);
 		},
 	},
 };
