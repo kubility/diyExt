@@ -840,25 +840,35 @@ const skill = {
     // 6 柄飞斧按属性存于 player.storage.feifu_axes；扔出即从库存移除，结算后按属性归位；库存空则无法再扔。
     hlw_feifu: {
         audio: "ext:搬山道士/audio/skill:1",
+        // forced：引擎不在三个时机各弹一次"是否发动飞斧"（否则扔斧问两次、掉血和回合结束也各问一次）。
+        // 是否扔斧由 content 里 phaseBegin 分支的 chooseBool 单独询问一次；标记与结算自动执行。
+        forced: true,
         trigger: {
-            global: ['phaseBegin', 'phaseEnd'],
+            global: ['phaseBegin', 'phaseEnd', 'die'],
             source: 'damageEnd'
         },
-        filter: function (event, player) {
+        filter: function (event, player, name) {
             // 首次使用时初始化 6 柄飞斧（filter 需无副作用判断，初始化只做一次）
             if (!player.storage.feifu_axes) {
                 player.storage.feifu_axes = ['fire', 'ice', 'thunder', 'poison', 'kami', 'stab'];
             }
-            if (event.name == 'phaseBegin') {
+            // 注意：phaseBegin/phaseEnd/damageEnd 是触发时机名，
+            // 事件的 name 恒为 'phase' / 'damage'，必须用引擎第三参 name 判断，否则恒 false。
+            if (name == 'phaseBegin') {
                 // 其他角色回合开始时，且手里还有飞斧
                 return event.player != player && player.storage.feifu_axes.length > 0;
             }
-            if (event.name == 'damageEnd') {
+            if (name == 'damageEnd') {
                 // 飞斧杀造成伤害（卡上打了 feifuNature 标记）
                 return event.card && event.card.storage && !!event.card.storage.feifuNature;
             }
-            if (event.name == 'phaseEnd') {
+            if (name == 'phaseEnd') {
                 // 目标回合结束：场上有扔给该目标、尚未结算回收的飞斧
+                const thrown = player.storage.feifu_thrown || [];
+                return thrown.some(function (a) { return a.target === event.player; });
+            }
+            if (name == 'die') {
+                // 有飞斧的角色死亡：扔给死者的飞斧要自动收回
                 const thrown = player.storage.feifu_thrown || [];
                 return thrown.some(function (a) { return a.target === event.player; });
             }
@@ -869,9 +879,17 @@ const skill = {
                 'fire': '火', 'ice': '冰', 'thunder': '雷',
                 'poison': '毒', 'kami': '神', 'stab': '刺'
             };
+            // 统一回收：把一柄飞斧从飞行列表放回库存
+            const recycleAxe = function (axe) {
+                const thrown = player.storage.feifu_thrown || [];
+                if (!axe || thrown.indexOf(axe) < 0) return;
+                thrown.remove(axe);
+                if (!player.storage.feifu_axes) player.storage.feifu_axes = [];
+                player.storage.feifu_axes.push(axe.nature);
+            };
 
             // ① 其他角色回合开始：选择扔出一柄飞斧
-            if (trigger.name == 'phaseBegin') {
+            if (event.triggername == 'phaseBegin') {
                 const target = trigger.player;
                 const axes = player.storage.feifu_axes;
                 if (!target || !target.isAlive() || !axes.length) return;
@@ -881,8 +899,9 @@ const skill = {
                 // 随机取一柄，从库存移除并记录为「飞行中」
                 const idx = Math.floor(Math.random() * axes.length);
                 const nature = axes.splice(idx, 1)[0];
+                const axe = { nature: nature, target: target };
                 if (!player.storage.feifu_thrown) player.storage.feifu_thrown = [];
-                player.storage.feifu_thrown.push({ nature: nature, target: target });
+                player.storage.feifu_thrown.push(axe);
 
                 player.logSkill('hlw_feifu', target);
                 player.chat('吃我一记' + natureNames[nature] + '斧！');
@@ -895,28 +914,38 @@ const skill = {
                     nature
                 );
                 card.storage.feifuNature = nature;
+                card.storage.feifuAxe = axe;
                 await player.useCard(card, target, false);
             }
 
             // ② 飞斧杀造成伤害：目标获得对应属性的「斧伤」标记
-            else if (trigger.name == 'damageEnd') {
+            else if (event.triggername == 'damageEnd') {
                 const target = trigger.player;
                 const nature = trigger.card.storage.feifuNature;
                 if (!target || !target.isAlive()) return;
+                // 优先用卡上绑定的飞斧对象；引用丢了则按「目标+属性」从飞行列表兜底找到
+                let axe = trigger.card.storage.feifuAxe;
+                const thrown = player.storage.feifu_thrown || [];
+                if (!axe || thrown.indexOf(axe) < 0) {
+                    axe = thrown.find(function (a) { return a.target === target && a.nature === nature; });
+                }
                 if (!target.storage.feifu_wounds) target.storage.feifu_wounds = [];
-                target.storage.feifu_wounds.push({ nature: nature });
+                // 每命中一斧记一枚斧伤，并绑定对应飞斧对象（回合结束没闪掉血时精确回收这一柄）
+                target.storage.feifu_wounds.push({ nature: nature, axe: axe });
                 target.addMark('hlw_feifu_axe', 1, false);
                 game.log(target, '获得了', '#g【斧伤·' + natureNames[nature] + '】');
             }
 
-            // ③ 目标回合结束：逐个结算斧伤（打闪则免伤移除，否则受对应属性伤害），再回收飞斧
-            else if (trigger.name == 'phaseEnd') {
+            // ③ 目标回合结束：每回合只触发一次，结算「一枚」斧伤（不论身上有几枚，只问一次闪）。
+            //    出闪：不掉血、不收标记、不收飞斧——全部留到下次回合结束；
+            //    没闪：掉1点对应属性伤害 + 收回一枚标记 + 回收一柄飞斧。
+            else if (event.triggername == 'phaseEnd') {
                 const target = trigger.player;
                 const thrown = player.storage.feifu_thrown || [];
-                const mine = thrown.filter(function (a) { return a.target === target; });
                 const wounds = target.storage.feifu_wounds || [];
+                const wound = wounds[0];
 
-                for (const wound of wounds.slice()) {
+                if (wound) {
                     const result = await target.chooseToRespond({
                         filterCard: function (card, p, evt) {
                             return get.name(card) == 'shan' && lib.filter.cardRespondable(card, p, evt);
@@ -925,17 +954,47 @@ const skill = {
                         ai: function () { return 1 + Math.random(); }
                     }).forResult();
                     if (!result.bool) {
+                        // 没闪：掉1点对应属性伤害 + 收回一枚标记 + 移除一枚斧伤 + 回收一柄飞斧
                         await target.damage(1, wound.nature, player);
+                        target.removeMark('hlw_feifu_axe', 1, false);
+                        wounds.remove(wound);
+                        recycleAxe(wound.axe);
                     }
-                    wounds.remove(wound);
-                    target.removeMark('hlw_feifu_axe', 1, false);
+                    // 出闪：标记/斧伤/飞斧全部保留，下个回合结束继续结算
                 }
 
-                // 回收本回合扔给该目标的所有飞斧（命中与否都归位）
-                for (const axe of mine.slice()) {
-                    if (!player.storage.feifu_axes) player.storage.feifu_axes = [];
-                    player.storage.feifu_axes.push(axe.nature);
-                    thrown.remove(axe);
+                // 兜底①：没有对应斧伤记录的飞斧（被【闪】躲开、或斧伤被其他方式清除的），
+                // 目标回合结束时直接归位，避免永久卡在飞行列表耗尽库存。
+                const woundAxes = wounds.map(function (w) { return w.axe; });
+                for (const axe of thrown.slice()) {
+                    if (axe.target === target && woundAxes.indexOf(axe) < 0) {
+                        recycleAxe(axe);
+                    }
+                }
+                // 兜底②：全局对账——目标已死亡/已离场、或因任何方式失去引用的飞斧一律收回，
+                // 不依赖死者自己的 die 是否触发（任何人回合结束都会跑），彻底杜绝飞斧永久丢失。
+                for (const axe of thrown.slice()) {
+                    if (!axe.target || !axe.target.isAlive() || game.players.indexOf(axe.target) < 0) {
+                        recycleAxe(axe);
+                    }
+                }
+            }
+
+            // ④ 有飞斧的角色死亡 / 飞斧被其他方式清除：其身上所有飞斧自动收回。
+            //    die 覆盖死亡；同时按「目标已死/不在场」兜底回收，防止任何途径清除导致飞斧永久丢失。
+            else if (event.triggername == 'die') {
+                const dead = trigger.player;
+                const thrown = player.storage.feifu_thrown || [];
+                for (const axe of thrown.slice()) {
+                    if (axe.target === dead) {
+                        recycleAxe(axe);
+                    }
+                }
+                // 清掉死者残留的斧伤记录与标记，避免尸体上挂着无效斧伤
+                if (dead && dead.storage && dead.storage.feifu_wounds) {
+                    const n = dead.storage.feifu_wounds.length;
+                    if (n > 0) dead.removeMark('hlw_feifu_axe', n, false);
+                    dead.storage.feifu_wounds.length = 0;
                 }
             }
         },

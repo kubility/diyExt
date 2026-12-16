@@ -140,17 +140,19 @@ const skill = {
 			source: "damageEnd",
 		},
 		forced: true,
-		filter: function (event, player) {
+		filter: function (event, player, name) {
+			// 注意：shaMiss/phaseEnd/damageEnd 是触发时机名，事件的 name 恒为 useCard/phase/damage；
+			// 必须用引擎第三参 name 判断，否则恒 false。
 			// 杀被闪：加“咆”；因杀造成伤害 / 回合结束：清理残留的“咆”
-			if (event.name == 'shaMiss') return true;
-			if (event.name == 'phaseEnd') return player.countMark('olpaoxiao2') > 0;
+			if (name == 'shaMiss') return true;
+			if (name == 'phaseEnd') return player.countMark('olpaoxiao2') > 0;
 			// damageEnd（source=你造成伤害）：只清理由【杀】造成的伤害所产生的“咆”
 			return event.card && get.name(event.card) == 'sha' && player.countMark('olpaoxiao2') > 0;
 		},
 		content: async function (event, trigger, player) {
-			// 注意：content 里 event 是技能自身事件，trigger 才是触发事件；
-			// 须用 trigger.name 判断，不能用 event.name（后者恒为技能名）
-			if (trigger.name == 'shaMiss') {
+			// content 里用 event.triggername 判断触发时机（官方 clan/sp 范例同写法），
+			// 不能用 event.name（恒为技能名）或 trigger.name（恒为事件大类）。
+			if (event.triggername == 'shaMiss') {
 				player.addTempSkill('olpaoxiao2');
 				player.addMark('olpaoxiao2', 1, false);
 			} else {
