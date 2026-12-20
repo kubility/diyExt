@@ -24,12 +24,13 @@ const skill = {
         },
         ai: {
             order: 8,
+            threaten: 1.2,
             result: {
+                // 主动伤害技：选最敌对的目标。get.attitude 综合身份+势力，身份局/主题局都通用。
                 target: function (player, target) {
-                    if (target.group !== player.group) return 0.9;
-                    return 0.1;
+                    return get.attitude(player, target);
                 },
-                player: 1.0
+                player: 1
             }
         }
     },
@@ -165,14 +166,9 @@ const skill = {
         ai: {
             order: 8,
             result: {
-                player: function (player, event) {
-                    const target = event.player;
-                    if (target !== player) {
-                        const hasSpecialCard = target.getCards('h').some(card => card.name === 'nanman' || card.name === 'wanjian');
-                        return hasSpecialCard ? 1.5 : 1.0;
-                    }
-                    return 0;
-                }
+                // 触发技：AI 只判断「是否发动」。看手牌+拿南蛮/万箭是纯收益，固定正值即可。
+                // 原写法 function(player,event) 把第二参当 event 用是错的：result.player 第二参是 target。
+                player: 1.5
             }
         }
     },
@@ -235,7 +231,7 @@ const skill = {
             if (!hasEquip) return; // 无装备牌时不能弹空选择框
             const result = await player.chooseToDiscard('是否弃置一张装备牌减少伤害并令全场挂闪电？', 'he', function (card) {
                 return get.type(card) === 'equip';
-            }).forResult();
+            }).set('ai', get.disvalue).forResult();
             if (result.bool) {
                 trigger.num--;
                 // 发动成功后才令全场挂闪电
@@ -274,7 +270,8 @@ const skill = {
 
             const target = targetResult.targets[0];
             // 再选择一张红色牌弃置
-            const cardResult = await player.chooseCard('h', { color: 'red' }, '请选择一张红色牌').forResult();
+            const cardResult = await player.chooseCard('h', { color: 'red' }, '请选择一张红色牌')
+                .set('ai', get.disvalue).forResult();
             if (!cardResult.bool) return;
             const selectedCard = cardResult.cards;
 
@@ -299,12 +296,13 @@ const skill = {
         },
         ai: {
             order: 8,
+            threaten: 1,
             result: {
+                // 主动伤害技（弃红牌造成1点火伤）：选最敌对的目标
                 target: function (player, target) {
-                    if (target.group !== player.group) return 0.9;
-                    return 0.1;
+                    return get.attitude(player, target);
                 },
-                player: 1.0
+                player: 1
             }
         }
     },
@@ -360,7 +358,8 @@ const skill = {
             const target = targetResult.targets[0];
 
             // 再选择一张黑色牌弃置
-            const cardResult = await player.chooseCard('h', true, { color: 'black' }, '选择一张黑色牌弃置').forResult();
+            const cardResult = await player.chooseCard('h', true, { color: 'black' }, '选择一张黑色牌弃置')
+                .set('ai', get.disvalue).forResult();
 
             if (!cardResult.bool || cardResult.cards.length === 0) return;
 
@@ -384,12 +383,12 @@ const skill = {
         ai: {
             order: 8,
             result: {
+                // 主动回血技：只给缺血者，收益取 -attitude（友方 attitude 为负，取负得正收益）
                 target: function (player, target) {
-                    if (target.hp < target.maxHp && target.group === player.group) return 0.9;
-                    if (target.hp < target.maxHp) return 0.5;
-                    return 0;
+                    if (target.hp >= target.maxHp) return 0;
+                    return -get.attitude(player, target);
                 },
-                player: 1.0
+                player: 1
             }
         }
     },
@@ -519,12 +518,13 @@ const skill = {
         },
         ai: {
             order: 7,
+            threaten: 1,
             result: {
+                // 主动控制/伤害技（弃2牌或受1火伤）：选最敌对的目标
                 target: function (player, target) {
-                    if (target.group !== player.group) return 0.9;
-                    return 0.1;
+                    return get.attitude(player, target);
                 },
-                player: 1.0
+                player: 1
             }
         }
     },
@@ -561,6 +561,7 @@ const skill = {
                     }
                     return true;
                 })
+                .set('ai', get.disvalue)
                 .forResult();
             if (!discardResult.bool) return;
             await player.discard(discardResult.cards);
@@ -844,8 +845,9 @@ const skill = {
         // 是否扔斧由 content 里 phaseBegin 分支的 chooseBool 单独询问一次；标记与结算自动执行。
         forced: true,
         trigger: {
-            global: ['phaseBegin', 'phaseEnd', 'die'],
-            source: 'damageEnd'
+            // damageEnd 必须走 global 视角：官方伤害类 source 时机只有 damageSource，
+            // 没有 source:'damageEnd'（引擎不认 → 标记时有时无）。改在 global 里靠 filter 筛来源。
+            global: ['phaseBegin', 'phaseEnd', 'die', 'damageEnd']
         },
         filter: function (event, player, name) {
             // 首次使用时初始化 6 柄飞斧（filter 需无副作用判断，初始化只做一次）
@@ -859,8 +861,10 @@ const skill = {
                 return event.player != player && player.storage.feifu_axes.length > 0;
             }
             if (name == 'damageEnd') {
-                // 飞斧杀造成伤害（卡上打了 feifuNature 标记）
-                return event.card && event.card.storage && !!event.card.storage.feifuNature;
+                // global 视角下所有伤害都会触发，必须自己筛：
+                // ① 伤害来源是我；② 造成伤害的牌是飞斧杀（卡上打了 feifuNature 标记）。
+                // damage() 里 next.card 继承自当前事件（player.js:8671），故虚拟杀的标记能带到这里。
+                return event.source === player && event.card && event.card.storage && !!event.card.storage.feifuNature;
             }
             if (name == 'phaseEnd') {
                 // 目标回合结束：场上有扔给该目标、尚未结算回收的飞斧
@@ -938,7 +942,7 @@ const skill = {
 
             // ③ 目标回合结束：每回合只触发一次，结算「一枚」斧伤（不论身上有几枚，只问一次闪）。
             //    出闪：不掉血、不收标记、不收飞斧——全部留到下次回合结束；
-            //    没闪：掉1点对应属性伤害 + 收回一枚标记 + 回收一柄飞斧。
+            //    没闪：掉1点普通伤害（不带属性）+ 收回一枚标记 + 回收一柄飞斧。
             else if (event.triggername == 'phaseEnd') {
                 const target = trigger.player;
                 const thrown = player.storage.feifu_thrown || [];
@@ -950,12 +954,13 @@ const skill = {
                         filterCard: function (card, p, evt) {
                             return get.name(card) == 'shan' && lib.filter.cardRespondable(card, p, evt);
                         },
-                        prompt: '斧伤·' + natureNames[wound.nature] + '：请打出一张【闪】，否则受到1点' + natureNames[wound.nature] + '属性伤害',
+                        prompt: '斧伤·' + natureNames[wound.nature] + '：请打出一张【闪】，否则受到1点伤害',
                         ai: function () { return 1 + Math.random(); }
                     }).forResult();
                     if (!result.bool) {
-                        // 没闪：掉1点对应属性伤害 + 收回一枚标记 + 移除一枚斧伤 + 回收一柄飞斧
-                        await target.damage(1, wound.nature, player);
+                        // 没闪：掉1点普通伤害（不带属性）+ 收回一枚标记 + 移除一枚斧伤 + 回收一柄飞斧
+                        // damage() 第二参是 nature、第三参是 source；这里只传 source，不传 nature
+                        await target.damage(1, player);
                         target.removeMark('hlw_feifu_axe', 1, false);
                         wounds.remove(wound);
                         recycleAxe(wound.axe);
@@ -1009,7 +1014,9 @@ const skill = {
     },
     // 斧伤：飞斧命中后留在目标身上的标记（纯标记载体，供 addMark 显示）
     hlw_feifu_axe: {
-        mark: true,
+        // 不能设 mark:true：官方 removeMark 归零时判断 `storage || lib.skill[name].mark`，
+        // 只要 mark:true 就永不 unmarkSkill，标记图标会残留（"斧伤没了还显示"）。
+        // 不设 mark:true 时 addMark 依然靠下面的 intro 显示标记，归零则正常 unmarkSkill 删除。
         charlotte: true,
         intro: {
             content: function () {
