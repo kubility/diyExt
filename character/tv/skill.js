@@ -135,6 +135,22 @@ const skill = {
 			},
 		},
 	},
+	// 孙悟空——无生（原误用官方武圣id，污染全局武圣翻译，改为独立id）
+	th_wusheng: {
+		audio: "ext:搬山道士/audio/skill:2",
+		trigger: {
+			player: "damageBegin2",
+		},
+		locked: true,
+		forced: true,
+		filter: function (event, player) {
+			return true;
+		},
+		content: function () {
+			player.logSkill("th_wusheng");
+			trigger.cancel();
+		},
+	},
 	// 林正英
 	dqzw_fengguan: {
 		subSkill: {
@@ -478,13 +494,13 @@ const skill = {
 		},
 		filter: function (event, player) {
 			return game.hasPlayer(function (current) {
-				return current.getCards('h') > player.getCards('h');
+				return current != player && current.countCards('h') > player.countCards('h');
 			});
 		},
 		content: async function (event, trigger, player) {
 			const maxHandPlayers = game.filterPlayer(function (current) {
 				return !game.hasPlayer(function (cur) {
-					return cur.getCards('h') > current.getCards('h');
+					return cur.countCards('h') > current.countCards('h');
 				});
 			});
 			if (maxHandPlayers.length) {
@@ -544,7 +560,6 @@ const skill = {
 					player.$throw(storage, 1000);
 					game.cardsDiscard(storage);
 					game.log(storage, '被置入了弃牌堆');
-					delete player.storage.tlbb_zaojie2;
 				}
 			},
 		},
@@ -1100,8 +1115,9 @@ const skill = {
 			await target.gain(cards[0], player);
 
 			const damageEffect = Math.max(...game.filterPlayer(c => c != player).map(c => get.damageEffect(c, target, target)));
-			const result = await target.chooseCard('交给' + get.translation(player) + '一张大于' + get.number(cards[0]) + '的牌然后弃置一张牌或者对' + get.translation(player) + '以外的一名角色造成1点伤害', function (card) {
-				return get.number(card) > 13;
+			const givenNumber = get.number(cards[0]);
+			const result = await target.chooseCard('交给' + get.translation(player) + '一张大于' + givenNumber + '的牌然后弃置一张牌或者对' + get.translation(player) + '以外的一名角色造成1点伤害', function (card) {
+				return get.number(card) > givenNumber;
 			}).set('ai', function (card) {
 				return -damageEffect - get.value(card);
 			}).forResult();
@@ -1179,7 +1195,8 @@ const skill = {
 			player: "damageBegin",
 		},
 		filter: function (event, player) {
-			return event.target === player;
+			// damage 事件中受伤者是 player，无 target 字段
+			return event.player === player;
 		},
 		content: async function (event, trigger, player) {
 			player.logSkill("csj_zhending");
@@ -1208,17 +1225,22 @@ const skill = {
 		content: async function (event, trigger, player) {
 			let list;
 			if (player.hasSkill("chshu")) {
-				list = ["魏势力", "吴势力", "群势力"].map((i) => get.strNumber(i));
+				list = ["魏势力", "吴势力", "群势力"];
 			} else if (player.hasSkill("chwei")) {
-				list = ["蜀势力", "吴势力", "群势力"].map((i) => get.strNumber(i));
+				list = ["蜀势力", "吴势力", "群势力"];
 			} else if (player.hasSkill("chwu")) {
-				list = ["蜀势力", "魏势力", "群势力"].map((i) => get.strNumber(i));
+				list = ["蜀势力", "魏势力", "群势力"];
 			} else if (player.hasSkill("chqun")) {
-				list = ["蜀势力", "魏势力", "吴势力"].map((i) => get.strNumber(i));
+				list = ["蜀势力", "魏势力", "吴势力"];
 			} else {
-				list = ["蜀势力", "魏势力", "吴势力", "群势力"].map((i) => get.strNumber(i));
+				list = ["蜀势力", "魏势力", "吴势力", "群势力"];
 			}
-			const result = await player.chooseControl(list).set("promote", "选择一个势力").forResult();
+			const result = await player.chooseControl(list).set("prompt", "选择一个势力").forResult();
+			// 先移除旧势力技能，避免多个势力技能累积
+			player.removeSkill("chshu");
+			player.removeSkill("chwei");
+			player.removeSkill("chwu");
+			player.removeSkill("chqun");
 			if (result.control == "吴势力") {
 				player.changeGroup("wu");
 				player.addSkill("chwu");
@@ -1241,6 +1263,51 @@ const skill = {
 			content: function (storage, player) {
 				return '当前势力：' + get.translation(player.group);
 			},
+		},
+	},
+	// 特工附属技能：按势力修正拼点牌点数
+	chshu: {
+		trigger: { player: "compare", target: "compare" },
+		forced: true,
+		filter: function (event, player) {
+			return game.countPlayer(function (c) { return c.group == 'shu'; }) > 0;
+		},
+		content: function (event, trigger, player) {
+			var num = game.countPlayer(function (c) { return c.group == 'shu'; });
+			if (player === trigger.player) trigger.num1 = Math.min(13, trigger.num1 + num);
+			else trigger.num2 = Math.min(13, trigger.num2 + num);
+			game.log(player, "的拼点牌点数+", num);
+		},
+	},
+	chwei: {
+		trigger: { player: "compare", target: "compare" },
+		forced: true,
+		filter: function (event, player) {
+			return game.countPlayer(function (c) { return c.group == 'wei'; }) > 0;
+		},
+		content: function (event, trigger, player) {
+			var num = game.countPlayer(function (c) { return c.group == 'wei'; });
+			if (player === trigger.player) trigger.num1 = Math.max(1, trigger.num1 - num);
+			else trigger.num2 = Math.max(1, trigger.num2 - num);
+			game.log(player, "的拼点牌点数-", num);
+		},
+	},
+	chwu: {
+		trigger: { player: "compare", target: "compare" },
+		forced: true,
+		content: function (event, trigger, player) {
+			if (player === trigger.player) trigger.num1 = 1;
+			else trigger.num2 = 1;
+			game.log(player, "的拼点牌点数视为", "#yA");
+		},
+	},
+	chqun: {
+		trigger: { player: "compare", target: "compare" },
+		forced: true,
+		content: function (event, trigger, player) {
+			if (player === trigger.player) trigger.num1 = 13;
+			else trigger.num2 = 13;
+			game.log(player, "的拼点牌点数视为", "#yK");
 		},
 	},
 
@@ -1436,10 +1503,7 @@ const skill = {
 				content: async function (event, trigger, player) {
 					player.loseMaxHp(3);
 					await player.draw();
-					await game.me.gain(game.createCard({ name: 'du' }));
-					await game.me.gain(game.createCard({ name: 'du' }));
-					await game.me.gain(game.createCard({ name: 'du' }));
-					await game.me.gain(game.createCard({ name: 'du' }));
+					for (var i = 0; i < 4; i++) await player.gain(game.createCard({ name: 'du' }));
 					player.removeSkill('qianfu233');
 					player.removeSkill('dutang233');
 				},
@@ -1755,6 +1819,7 @@ const skill = {
 	// 韦小宝
 	fengyuan: {
 		audio: "ext:搬山道士/audio/skill:2",
+		group: ["fengyuan_swap"],
 		trigger: {
 			global: "recoverEnd",
 		},
@@ -1770,25 +1835,107 @@ const skill = {
 				game.log(player, '发动', '【逢源】', '摸了1张牌');
 			}
 		},
+		subSkill: {
+			// 男性角色的回合，其可以与你交换一张手牌
+			swap: {
+				trigger: { global: "phaseUseBegin" },
+				filter: function (event, player) {
+					var male = event.player;
+					return male && male != player && male.isIn() && male.sex == 'male'
+						&& male.countCards('h') > 0 && player.countCards('h') > 0;
+				},
+				content: async function (event, trigger, player) {
+					var male = trigger.player;
+					var res = await male.chooseBool(get.prompt('fengyuan', player),
+						`是否与${get.translation(player)}交换一张手牌？`).set('ai', () => get.attitude(male, player) > 0).forResult();
+					if (!res.bool) return;
+					player.logSkill('fengyuan', male);
+					var mCard = await male.chooseCard({
+						position: 'h', selectCard: 1, prompt: '选择一张手牌交给'+get.translation(player),
+						ai: (c) => 8 - get.value(c),
+					}).forResult();
+					var pCard = await player.chooseCard({
+						position: 'h', selectCard: 1, prompt: '选择一张手牌交给'+get.translation(male),
+						ai: (c) => 8 - get.value(c),
+					}).forResult();
+					if (mCard.cards && mCard.cards.length && pCard.cards && pCard.cards.length) {
+						await male.swapHandcards(player, mCard.cards, pCard.cards);
+					}
+				},
+			},
+		},
 	},
 
 	haodu: {
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
 		usable: 1,
-		content: async function (event, trigger, player) {
-			const result = await player.chooseBool('是否押大（8~K）？').set('ai', function () {
-				return true;
-			}).forResult();
-			if (result.bool) {
-				// 押大逻辑
-				player.logSkill('豪赌', '押大');
-				// 实际逻辑需要根据原代码实现
-			} else {
-				// 押小逻辑
-				player.logSkill('豪赌', '押小');
-				// 实际逻辑需要根据原代码实现
+		async content(event, trigger, player) {
+			// 1. 你声明押大/押小
+			const selfChoice = await player.chooseControl(['押大', '押小'])
+				.set('prompt', '豪赌：请声明押大（8~K）还是押小（A~6）')
+				.set('ai', () => '押大')
+				.forResult();
+			const selfBet = selfChoice.control;
+			player.logSkill('豪赌', selfBet);
+
+			// 2. 其他角色依次声明
+			const bets = new Map();
+			bets.set(player, selfBet);
+			for (const target of game.filterPlayer(function (current) { return current != player; })) {
+				const res = await target.chooseControl(['押大', '押小'])
+					.set('prompt', `豪赌：${get.translation(player)}押了「${selfBet}」，请声明押大还是押小`)
+					.set('ai', () => '押大')
+					.forResult();
+				bets.set(target, res.control);
 			}
+
+			// 3. 亮出牌堆顶的七张牌（get.cards 第二参 true：展示后放回，参考官方"再起"）
+			const cards = get.cards(7, true);
+			const shown = await player.showCards(cards, `${get.translation(player)}发动了【豪赌】`).forResult();
+			const big = shown.cards.filter((card) => get.number(card) >= 8);
+			const small = shown.cards.filter((card) => get.number(card) <= 6);
+			// 点数为7的不计
+			let winner;
+			if (big.length > small.length) winner = '押大';
+			else if (small.length > big.length) winner = '押小';
+			game.log(`${get.translation(player)}的【豪赌】：押大${big.length}张、押小${small.length}张（7不计）`);
+
+			// 4. 猜对摸牌，猜错弃牌
+			for (const [p, bet] of bets) {
+				if (!p.isIn()) continue;
+				if (winner && bet == winner) {
+					await p.draw();
+					game.log(p, '猜对', `【豪赌】摸一张牌`);
+				} else if (winner) {
+					if (p.countCards('he') > 0) {
+						const dres = await p.chooseCard({
+							position: 'he',
+							selectCard: 1,
+							forced: true,
+							prompt: '豪赌：请弃置一张牌',
+							ai: (card) => 8 - get.value(card),
+						}).forResult();
+						if (dres.cards && dres.cards.length) await p.discard(dres.cards);
+					}
+					game.log(p, '猜错', `【豪赌】弃置一张牌`);
+				}
+			}
+
+			// 5. 你获得数量较少的牌并弃置其余；数量一致则获得所有这些牌
+			let gainCards;
+			if (!winner) {
+				gainCards = big.concat(small);
+			} else if (winner == '押大') {
+				gainCards = small.slice();
+			} else {
+				gainCards = big.slice();
+			}
+			if (gainCards.length) {
+				await player.gain(gainCards, 'gain2');
+				game.log(player, '获得', `【豪赌】${gainCards.length}张牌`);
+			}
+			// 其余牌已在 showCards 后放回牌堆（get.cards(7,true)），无需再弃置
 		},
 	},
 

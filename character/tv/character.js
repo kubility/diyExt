@@ -5,7 +5,7 @@ const character = {
 		sex: "male",
 		group: "qun",
 		hp: 3,
-		skills: ["th_jinjing", "th_cibei", "th_ruyi", "wusheng"],
+		skills: ["th_jinjing", "th_cibei", "th_ruyi", "th_wusheng"],
 	},
 
 	// 林正英

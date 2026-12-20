@@ -657,7 +657,7 @@ const skill = {
 				}
 
 			} else if (suit === 'diamond') {
-				const drawnCards = await player.draw(1);
+				const { cards: drawnCards } = await player.draw(1).forResult();
 				player.say('好可怕！');
 				if (drawnCards && drawnCards.length > 0) {
 					await player.showCards(drawnCards);
@@ -1251,9 +1251,8 @@ const skill = {
 			const randomQuote = quotes[Math.floor(Math.random() * quotes.length)];
 			player.say(randomQuote);
 
-			await player.draw(3);
-			const { cards } = event;
-			const sortedCards = cards.sort((a, b) => get.number(a) - get.number(b));
+			const { cards: drawnCards } = await player.draw(3).forResult();
+			const sortedCards = drawnCards.sort((a, b) => get.number(a) - get.number(b));
 			const otherCards = sortedCards.slice(1);
 
 			const result = await player.chooseTarget('将剩余牌交给一名其他角色', true, (card, player, target) => {
@@ -1537,7 +1536,7 @@ const skill = {
 	wezy_hunyuan: {
 		audio: "ext:搬山道士/audio/skill:5",
 		trigger: {
-			player: ["phaseBegin", "phaseEnd"]
+			player: "phaseBegin"
 		},
 		filter: function (event, player) {
 			if (player.maxHp <= 1) return false;

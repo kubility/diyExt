@@ -664,10 +664,10 @@ const skill = {
 	yanyiweizhong_skill: {
 		equipSkill: true,
 		trigger: {
-			player: "maxHpChange",
+			player: ["gainMaxHpEnd", "loseMaxHpEnd"],
 		},
 		content: async function (event, trigger, player) {
-			if (player.countCards('h') == game.getMinHand()) {
+			if (player.isMinHandcard()) {
 				await player.draw(5);
 			} else {
 				await player.draw(3);

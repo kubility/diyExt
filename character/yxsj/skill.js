@@ -51,6 +51,7 @@ const skill = {
 		},
 		ai: {
 			unequip: true,
+			unequip_ai: true,
 			skillTagFilter: function (player, tag, arg) {
 				if (arg && arg.name == 'sha') return true;
 				return false;
@@ -128,12 +129,12 @@ const skill = {
 		animationColor: "fire",
 		skillAnimation: "legend",
 		filterTarget: function (card, player, target) {
-			return player != target && player.inRange(target) && target.identity != 'zhu';
+			return player != target && player.inRange(target) && target.identity != 'zhu' && !target.hasSkill('suzhu');
 		},
 		filter: function (event, player) {
 			return game.hasPlayer(function (current) {
-				return !current.hasSkill('suzhu');
-			}) && player.name == "baolian";
+				return current != player && !current.hasSkill('suzhu');
+			});
 		},
 		content: function () {
 			'step 0'
@@ -232,21 +233,24 @@ const skill = {
 					choice.push(result.links[i]);
 					cards.remove(result.links[i]);
 				}
-				var first = ui.cardPile.firstChild;
-				for (var i = 0; i < cards.length; i++) {
-					ui.cardPile.insertBefore(cards[i], first);
-				}
-				player.gain(choice, 'draw');
+			var first = ui.cardPile.firstChild;
+			for (var i = 0; i < cards.length; i++) {
+				ui.cardPile.insertBefore(cards[i], first);
 			}
-			'step 2'
-			game.countPlayer(function (current) {
-				if (current != player && current.hasSkill('suzhu')) {
-					var cards = player.getCards('he')
-					player.$give(cards, current);
-					current.gain(cards, player);
-					player.skip('phaseUse')
+			player.gain(choice, 'draw');
+			event.gainedCards = choice;
+		}
+		'step 2'
+		game.countPlayer(function (current) {
+			if (current != player && current.hasSkill('suzhu')) {
+				var gained = event.gainedCards;
+				if (gained && gained.length) {
+					player.$give(gained, current);
+					current.gain(gained, player);
 				}
-			});
+				player.skip('phaseUse')
+			}
+		});
 		},
 	},
 	"suanxie2": {
