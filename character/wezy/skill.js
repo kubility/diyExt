@@ -844,7 +844,7 @@ const skill = {
 	qun_moyin: {
 		audio: "ext:搬山道士/audio/skill:2",
 		trigger: {
-			player: "useCardToAfter",
+			player: "useCard",
 		},
 		forced: true,
 		filter: function (event, player) {
@@ -854,22 +854,28 @@ const skill = {
 		content: async function (event, trigger, player) {
 			const result = await player.judge().forResult();
 			const color = result.color;
-			const targets = trigger.targets;
+			// 按牌的目标结算：单体锦囊/杀只含他人，群体锦囊（五谷丰登/桃园结义等）的目标包含使用者本人
+			const targets = (trigger.targets || []).filter(i => i.isIn());
 			if (color === 'red') {
 				player.say('China! China! China!');
-				trigger.card.wuxie = true;
-			} else if (color === 'black') {
+				if (trigger.card.name === 'sha') {
+					// 【杀】：红色令目标无法闪避此杀
+					if (Array.isArray(trigger.directHit)) {
+						trigger.directHit.addArray(targets);
+					}
+				} else {
+					// 锦囊：红色令此牌不可被【无懈可击】响应
+					trigger.nowuxie = true;
+				}
+			} else {
 				player.say("It's gonna be Huge! Yuge!");
 				for (const target of targets) {
-					if (target.countCards('h') > 0) {
-						const discard = await target.chooseCard('h', true, '弃置一张手牌，否则本回合武将技能无效').forResult();
-						if (discard.bool) {
-							await target.discard(discard.cards);
-						} else {
-							target.addTempSkill('qun_moyin_disable', { player: 'phaseBegin' });
-						}
+					const discard = await target.chooseCard('h', 1, '弃置一张手牌，否则你的武将技能无效到回合结束').set('forced', false).forResult();
+					if (discard.bool && discard.cards.length) {
+						await target.discard(discard.cards);
 					} else {
-						target.addTempSkill('qun_moyin_disable', { player: 'phaseBegin' });
+						// 默认过期：本回合结束（phaseAfter/phaseBeforeStart）时恢复
+						target.addTempSkill('qun_moyin_disable');
 					}
 				}
 			}
@@ -880,16 +886,15 @@ const skill = {
 				mark: true,
 				marktext: "禁",
 				intro: {
-					content: "本回合武将技能无效"
+					content: "武将技能无效"
 				},
-				trigger: {
-					player: "useSkill",
+				// 注意：回调里的 owner 是「被此技能标记的目标角色」，不是特朗普本人
+				init: function (owner, skill) {
+					// disableSkill(来源, 被禁技能列表)：用本标记禁用 owner 的所有其他技能
+					owner.disableSkill(skill, owner.getSkills().filter(i => i !== skill));
 				},
-				filter: function (event, player) {
-					return player.hasSkill('qun_moyin_disable');
-				},
-				content: async function (event, trigger, player) {
-					event.cancel();
+				onremove: function (owner, skill) {
+					owner.enableSkill(skill);
 				},
 			},
 		},
@@ -923,7 +928,7 @@ const skill = {
 				await player.discard(discard.cards);
 				player.say('I will build a great wall!');
 				target.link(true);
-				target.addTempSkill('qun_jianqiang_effect', { player: 'phaseBegin' });
+				target.addTempSkill('qun_jianqiang_effect', { player: 'phaseAfter' });
 			}
 		},
 		subSkill: {
@@ -936,7 +941,7 @@ const skill = {
 				},
 				mod: {
 					attackRange: function (player, num) {
-						return Math.max(1, num - 1);
+						return Math.max(0, num - 1);
 					},
 					globalFrom: function (from, to, distance) {
 						if (to.hasSkill('qun_jianqiang')) {
@@ -949,9 +954,9 @@ const skill = {
 					player: "useCardToBefore",
 				},
 				filter: function (event, player) {
-					if (!event.targets || !event.targets.includes(player)) return false;
-					const trump = game.findPlayer(i => i.hasSkill('qun_jianqiang'));
-					if (!trump) return false;
+					if (!event.targets || !event.targets.length) return false;
+					const trump = game.findPlayer(i => i.hasSkill('qun_jianqiang') && i.isIn());
+					if (!trump || trump === player) return false;
 					return event.targets.includes(trump);
 				},
 				content: async function (event, trigger, player) {
@@ -1036,48 +1041,37 @@ const skill = {
 				const cardText = suitText + num + '!';
 				player.say(`Twitter! ${cardText}!`);
 
-				const targets = game.filterPlayer(i => i !== player);
+				const targets = game.filterPlayer(i => i !== player && i.isIn());
 				const sameSuitCards = [];
 
 				for (const target of targets) {
-					if (target.countCards('h') > 0) {
-						const result = await target.chooseCard('h', true, `展示一张${suitText}牌`).set('ai', function (card) {
-							if (get.suit(card) === suit) {
-								return 10;
-							}
-							return 0;
-						}).forResult();
-						if (result.bool) {
+					const cards = target.getCards('h').filter(c => get.suit(c) === suit);
+					if (cards.length) {
+						const result = await target.chooseCard('h', true, `展示一张${suitText}牌`)
+							.set('filterCard', c => get.suit(c) === suit)
+							.set('ai', c => 10)
+							.forResult();
+						if (result.bool && result.cards.length) {
 							const targetCard = result.cards[0];
-							if (get.suit(targetCard) === suit) {
-								sameSuitCards.push({ target, card: targetCard });
-							} else {
-								await target.damage(1, 'thunder');
-								if (target.countCards('h') > 0) {
-									const discard = await target.chooseCard('h', true, '弃置一张牌').forResult();
-									if (discard.bool) {
-										await target.discard(discard.cards);
-									}
-								}
-							}
-						} else {
-							await target.damage(1, 'thunder');
-							if (target.countCards('h') > 0) {
-								const discard = await target.chooseCard('h', true, '弃置一张牌').forResult();
-								if (discard.bool) {
-									await target.discard(discard.cards);
-								}
-							}
+							await target.showCards(targetCard);
+							sameSuitCards.push({ target, card: targetCard });
+							continue;
 						}
-					} else {
-						await target.damage(1, 'thunder');
+					}
+					await target.damage(1, 'thunder');
+					if (target.countCards('h') > 0) {
+						const discard = await target.chooseCard('h', true, '弃置一张牌').forResult();
+						if (discard.bool) {
+							await target.discard(discard.cards);
+						}
 					}
 				}
 
 				if (sameSuitCards.length > 0) {
-					const gain = await player.chooseCard(sameSuitCards.map(i => i.card), true, '获得一张牌').forResult();
-					if (gain.bool) {
-						const gainCard = gain.cards[0];
+					const cards = sameSuitCards.map(i => i.card);
+					const gain = await player.chooseCardButton(cards, '观看这些牌并获得其中一张', true).forResult();
+					if (gain && gain.bool && gain.links && gain.links.length) {
+						const gainCard = gain.links[0];
 						const owner = sameSuitCards.find(i => i.card === gainCard);
 						if (owner) {
 							await player.gain(gainCard, owner.target, 'giveAuto');
@@ -1649,8 +1643,23 @@ const skill = {
 			}
 
 			// 清除所有负面状态
+			// 1. 解除横置（铁索连环）
 			if (player.isLinked()) {
-				player.link(false);
+				await player.link(false);
+			}
+			// 2. 翻正（若被翻面；引擎内置判断，未翻面则无操作）
+			await player.turnOver(false);
+			// 3. 弃置判定区的延时锦囊（乐不思蜀/兵粮寸断/闪电等）
+			const judgeCards = player.getCards('j');
+			if (judgeCards.length > 0) {
+				await player.discard(judgeCards);
+			}
+			// 4. 清除负面临时技能（按明确的负面关键词识别，避免误伤正面技能；removeSkill 会自动清掉技能标记）
+			const negativeKeywords = ['forbid', 'noshan', 'noequip', 'noskill', 'notrick', 'disable', 'curse', 'weak', 'pozh', 'invalid'];
+			for (const skill of Object.keys(player.tempSkills)) {
+				if (negativeKeywords.some(kw => skill.includes(kw))) {
+					player.removeSkill(skill);
+				}
 			}
 
 			player.addTempSkill('wezy_nitian_effect', { player: 'phaseUseAfter' });
@@ -1674,10 +1683,18 @@ const skill = {
 				},
 				forced: true,
 				content: async function (event, trigger, player) {
+					// 无视闪避：directHit 跳过出闪响应
 					if (!trigger.directHit) {
 						trigger.directHit = [];
 					}
 					trigger.directHit.add(trigger.target);
+					// 无视防具减免：给每个目标加 qinggang2（青釭剑），令此杀结算期间其防具技能失效
+					for (const target of trigger.targets) {
+						if (!target.isIn()) continue;
+						target.addTempSkill('qinggang2');
+						target.storage.qinggang2.add(trigger.card);
+						target.markSkill('qinggang2');
+					}
 				},
 			},
 		},
@@ -2064,12 +2081,13 @@ const skill = {
 				intro: {
 					content: '本回合技能失效',
 				},
-				trigger: {
-					player: 'useSkill',
+				// 注意：回调里的 owner 是「被此技能标记的目标角色」（伤害来源），不是刘醒本人
+				init: function (owner, skill) {
+					// disableSkill(来源, 被禁技能列表)：用本标记禁用 owner 的所有其他技能
+					owner.disableSkill(skill, owner.getSkills().filter(i => i !== skill));
 				},
-				forced: true,
-				content: async function (event, trigger, player) {
-					event.cancel();
+				onremove: function (owner, skill) {
+					owner.enableSkill(skill);
 				},
 			},
 		},
@@ -2235,6 +2253,7 @@ const skill = {
 			return player.hp <= 1;
 		},
 		forced: true,
+		juexingji: true,
 		skillAnimation: true,
 		animationColor: 'gray',
 		content: async function (event, trigger, player) {
@@ -2524,9 +2543,9 @@ const skill = {
 						player.node.avatar.setBackgroundImage('extension/搬山道士/image/character/wezy/' + avatarMap[3] + '.jpg');
 						game.playAudio('..', 'extension', '搬山道士', 'audio', 'skill', 'ai_muchai');
 						player.say('你猜对了，但...');
-						player.skipPhase('phaseJudge');
-						player.skipPhase('phaseDraw');
-						player.skipPhase('phaseUse');
+						player.skip('phaseJudge');
+						player.skip('phaseDraw');
+						player.skip('phaseUse');
 					} else {
 						// 回复1点体力，并立即获得一个额外的回合
 						player.node.avatar.setBackgroundImage('extension/搬山道士/image/character/wezy/' + avatarMap[1] + '.jpg');
