@@ -1,3 +1,5 @@
+import { skillVideo } from "../../main/skillVideo.js";
+
 const skill = {
 
 	// 刘海柱技能
@@ -635,7 +637,8 @@ const skill = {
 				setTimeout(resolve, 2340);  // 等待2.34秒
 			});
 			gifOverlay.delete();
-			ui.backgroundMusic.play();
+			// 背景音乐关闭时 src 为空，play() 会抛 "The element has no supported sources."
+			if (ui.backgroundMusic.src) ui.backgroundMusic.play().catch(() => {});
 
 			const judge = await player.judge().forResult();
 			const suit = judge.suit;
@@ -2592,6 +2595,278 @@ const skill = {
 			// 回复体力到1点
 			await player.recover(1 - player.hp);
 			player.say('以鸭之名，重获新生！');
+		},
+	},
+
+	// 曹少璘技能
+	// 玩弄
+	hydemo_wannong: {
+		usable: 1,
+		enable: "phaseUse",
+		async content(event, trigger, player) {
+			const { result: { control: suit } } = await player
+				.chooseControl(['spade', 'heart', 'club', 'diamond'])
+				.set('prompt', '请暗中记录一种花色。');
+
+			const { result: { targets: [target] } } = await player.chooseTarget((card, player, target) => {
+				return player !== target;
+			})
+				.set('forced', true)
+				.set('ai', target => get.damageEffect(target, player, player));
+
+			player.line(target, 'green');
+
+			let chooseCard = null;
+			if (target.countCards('h')) {
+				const { result: { cards, bool } } = await target.chooseCard('h', [1, 1])
+					.set('forced', true)
+					.set('prompt', '请选择放在牌堆顶的牌。');
+				if (bool) chooseCard = cards[0];
+			}
+
+			if (chooseCard) {
+				await target.lose([chooseCard], ui.cardPile, 'insert');
+				game.broadcastAll(function (player) {
+					let cardx = ui.create.card();
+					cardx.classList.add('infohidden');
+					cardx.classList.add('infoflip');
+					player.$throw(cardx, 1000, 'nobroadcast');
+				}, target);
+				game.log(target, '将一张牌放在牌堆顶。');
+				if (player === game.me) game.delay(0.5);
+			}
+
+			// 吃面视频
+			await skillVideo.playSkillVideoPromise({
+				path: 'extension/搬山道士/video/caoshaolin/eatnoodles.mp4',
+				toDiv: ui.window,
+			});
+
+			if (target.isIn()) {
+				const { result: { suit: judgeSuit } } = await target.judge(card => {
+					if (get.suit(card) === suit) return -get.damageEffect(target, player, target);
+					return get.damageEffect(target, player, target);
+				});
+				if (judgeSuit !== suit) {
+					// 枪击视频
+					await skillVideo.playSkillVideoPromise({
+						path: 'extension/搬山道士/video/caoshaolin/bangbang.mp4',
+						toDiv: ui.window,
+					});
+					await target.damage(player);
+				}
+			}
+		},
+	},
+
+	// 无赖
+	hydemo_wulai: {
+		trigger: { global: 'judge' },
+		filter(event, player) {
+			return true;
+		},
+		check(event, player) {
+			return event.judge(event.player.judging[0]) * get.attitude(player, event.player) >= 0;
+		},
+		async content(event, trigger, player) {
+			let pool = ['diamond', 'spade', 'heart', 'club'];
+			pool.remove(get.suit(trigger.player.judging[0]));
+			let card = game.createCard(
+				get.name(trigger.player.judging[0]),
+				pool.randomGet(),
+				get.number(trigger.player.judging[0])
+			);
+
+			let toNode = player;
+			if (player.name2 === 'hydemo_caoshaolin' && player.node.avatar2) {
+				toNode = player.node.avatar2;
+			} else if (player.node.avatar) {
+				toNode = player.node.avatar;
+			}
+			// 笑声视频
+			await skillVideo.playSkillVideoPromise({
+				path: 'extension/搬山道士/video/caoshaolin/laugh.mp4',
+				toDiv: toNode,
+			});
+
+			await player.respond(card, 'highlight', 'noOrdering');
+			if (trigger.player.judging[0].clone) {
+				trigger.player.judging[0].clone.classList.remove('thrownhighlight');
+				game.broadcast(function (card) {
+					if (card.clone) card.clone.classList.remove('thrownhighlight');
+				}, trigger.player.judging[0]);
+				game.addVideo('deletenode', player, get.cardsInfo([trigger.player.judging[0].clone]));
+			}
+			game.cardsDiscard(trigger.player.judging[0]);
+			trigger.player.judging[0] = card;
+			trigger.orderingCards.addArray([card]);
+			game.log(trigger.player, '的判定牌改为', card);
+			game.asyncDelay(2);
+		},
+		ai: {
+			rejudge: true,
+			tag: { rejudge: 1 },
+		},
+	},
+
+	// 陈桂林技能（周处除三害）
+	// 除害
+	zccsh_chuhai: {
+		audio: "ext:搬山道士/audio/skill:1",
+		juexingji: true,
+		skillAnimation: true,
+		animationColor: "orange",
+		forced: true,
+		trigger: { global: "phaseEnd" },
+		filter(event, player) {
+			return player.countMark("zccsh_wensheng_bei") >= 9;
+		},
+		async content(event, trigger, player) {
+			player.awakenSkill("zccsh_chuhai");
+			player.removeSkill("zccsh_wensheng");
+			player.addSkill("zccsh_chuhai_use");
+			player.addSkill("zccsh_chuhai_run");
+			player.addSkill("zccsh_chuhai_end");
+			await player.draw(player.countMark("zccsh_wensheng_bei"));
+			player.insertPhase().set("zccsh_chuhai_phase", true);
+		},
+		subSkill: {
+			use: {
+				sub: true,
+				trigger: { player: ["useCardEnd"] },
+				mod: {
+					cardUsable() {
+						return Infinity;
+					},
+					targetInRange() {
+						return true;
+					},
+				},
+				direct: true,
+				lastDo: true,
+				filter(event, player) {
+					return player.storage.zccsh_chuhai_beginTime;
+				},
+				async content(event, trigger, player) {
+					player.storage.zccsh_chuhai_beginTime += 5000;
+					player.$fullscreenpop("+5s", "fire");
+				},
+			},
+			run: {
+				sub: true,
+				trigger: { player: "phaseUseBegin" },
+				direct: true,
+				lastDo: true,
+				filter(event, player) {
+					return event.getParent("phase").zccsh_chuhai_phase;
+				},
+				async content(event, trigger, player) {
+					player.storage.zccsh_chuhai_beginTime = Date.now();
+					game.broadcastAll(function (player) {
+						player.forceCountChoose = {
+							phaseUse: Math.floor(60 - (Date.now() - player.storage.zccsh_chuhai_beginTime) / 1000),
+						};
+					}, player);
+					game.__originCountChoose = game.countChoose;
+					game.countChoose = function () {
+						let time = Math.floor(60 - (Date.now() - player.storage.zccsh_chuhai_beginTime) / 1000);
+						if (time === 10) game.playAudio("ext:搬山道士/audio/skill/zccsh_shijianchabuduolo.mp3");
+						game.broadcastAll(function (player) {
+							player.forceCountChoose = {
+								phaseUse: Math.floor(60 - (Date.now() - player.storage.zccsh_chuhai_beginTime) / 1000),
+							};
+						}, player);
+						game.__originCountChoose.call(this, ...arguments);
+					};
+					_status.tempMusic = "ext:搬山道士/audio/bm/zccsh_xinzaoderen.mp3";
+					game.playBackgroundMusic();
+					game.startShousuKill();
+				},
+			},
+			end: {
+				sub: true,
+				forceDie: true,
+				trigger: { player: ["die", "phaseUseEnd"] },
+				direct: true,
+				firstDo: true,
+				async content(event, trigger, player) {
+					game.countChoose = game.__originCountChoose;
+					game.endShousuKill();
+					if (player.isAlive()) {
+						await player.die();
+					}
+					player.removeSkill("zccsh_chuhai_end");
+					delete _status.tempMusic;
+					game.playBackgroundMusic();
+				},
+			},
+		},
+	},
+
+	// 问圣
+	zccsh_wensheng: {
+		audio: "ext:搬山道士/audio/skill:2",
+		forced: true,
+		locked: true,
+		trigger: {
+			player: ["useCard", "respondEnd", "damageEnd", "phaseBegin", "phaseEnd"],
+			source: ["damageSource"],
+		},
+		filter(event, player) {
+			return true;
+		},
+		async content(event, trigger, player) {
+			let color1 = await player.judge()
+				.set("judge2", card => false)
+				.forResult("color");
+			let color2 = await player.judge()
+				.set("judge2", card => get.color(card) !== color1)
+				.forResult("color");
+			if (color1 !== color2) {
+				player.addMark("zccsh_wensheng_bei");
+			} else {
+				return;
+			}
+
+			let guanyu = [];
+			Object.keys(lib.characterPack).forEach(key => {
+				Object.keys(lib.characterPack[key]).forEach(name => {
+					if (name.endsWith("guanyu") && get.translation(name).indexOf("关羽") >= 0) {
+						guanyu.add(name);
+					}
+				});
+			});
+			let skills = [];
+			guanyu.forEach(name => {
+				get.character(name, 3).forEach(skill => {
+					if (!player.skills.some(s => s === skill || get.translation(s) === get.translation(skill))) {
+						skills.add(skill);
+					}
+				});
+			});
+			if (skills.length) player.addSkill(skills.randomGet());
+		},
+		group: ["zccsh_wensheng_dying"],
+		subSkill: {
+			dying: {
+				audio: "zccsh_wensheng",
+				forced: true,
+				locked: true,
+				trigger: { player: "dying" },
+				filter: (event, player) => player.countMark("zccsh_wensheng_bei"),
+				async content(event, trigger, player) {
+					player.removeMark("zccsh_wensheng_bei", 1);
+					player.recover();
+				},
+			},
+			bei: {
+				mark: true,
+				marktext: "杯",
+				intro: {
+					name: "圣杯",
+					content: "我跟关圣帝君请示过",
+				},
+			},
 		},
 	},
 

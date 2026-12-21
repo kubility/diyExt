@@ -79,6 +79,24 @@ const character = {
 		skills: ["wezy_kuishi", "wezy_chongsheng"],
 	},
 
+	// 曹少璘
+	hydemo_caoshaolin: {
+		sex: "male",
+		group: "qun",
+		hp: 4,
+		skills: ["hydemo_wannong", "hydemo_wulai"],
+	},
+
+	// 陈桂林（周处除三害）
+	zccsh_chenguilin: {
+		sex: "male",
+		group: "wu",
+		hp: 4,
+		skills: ["zccsh_wensheng", "zccsh_chuhai"],
+		isAiForbidden: true,
+		dieAudios: ["ext:搬山道士/audio/skill/zccsh_chenguilin.mp3"],
+	},
+
 
 };
 for (let i in character) {

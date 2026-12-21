@@ -158,7 +158,8 @@ const skill = {
 				setTimeout(resolve, 15000);  // 等待15秒
 			});
 			gif.delete();
-			ui.backgroundMusic.play();
+			// 背景音乐关闭时 src 为空，play() 会抛 "The element has no supported sources."
+			if (ui.backgroundMusic.src) ui.backgroundMusic.play().catch(() => {});
 		},
 		ai: {
 			"unequip_ai": true,
