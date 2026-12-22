@@ -1965,15 +1965,17 @@ const skill = {
 		},
 		async content(event, trigger, player) {
 			const target = event.target;
-			const hpBefore = target.hp;
-			await target.damage(1, undefined, player);
+			// 以技能发动时的体力判断对方是不是“硬茬”：体力不大于你=没见过世面，唬得住
+			const targetHpBefore = target.hp;
+			const playerHpBefore = player.hp;
+			await target.damage(1, player);
 			player.say(['左青龙，右白虎！', '鹰爪挠！'].randomGet());
-			if (target.hp < hpBefore) {
+			if (targetHpBefore <= playerHpBefore) {
 				await player.draw();
-				game.log(player, '鹰爪命中，摸一张牌');
+				game.log(player, '鹰爪唬住了，摸一张牌');
 			} else {
 				player.storage.fdb_yingzhao_ban = true;
-				game.log(player, '鹰爪未造成伤害，本回合不能再使用【杀】');
+				game.log(player, '鹰爪碰上硬茬，白瞎了，本回合不能再使用【杀】');
 			}
 		},
 		subSkill: {
@@ -2029,8 +2031,11 @@ const skill = {
 			game.log(player, '打出', newCard, '替换了判定牌');
 			player.say(['梦，是现实的映射！', '我给你剖析剖析！'].randomGet());
 			if (newResult === oldResult) {
+				await player.draw(2);
+				game.log(player, '解梦：梦是现实的映射，摸两张牌');
+			} else {
 				await player.loseHp();
-				game.log(player, '解梦结果未变，失去1点体力');
+				game.log(player, '解梦：梦与现实不符，失去1点体力');
 			}
 		},
 		ai: {
@@ -2041,6 +2046,7 @@ const skill = {
 
 	fdb_mianzi: {
 		audio: "ext:搬山道士/audio/skill:1",
+		locked: true,
 		trigger: { player: 'damageEnd' },
 		filter(event, player) {
 			return event.source && event.source !== player && player.countCards('h') > 0;
@@ -2059,7 +2065,7 @@ const skill = {
 			if (card.name === 'sha') {
 				// 觉醒·豪迈：展示【杀】的反伤由 1 点提升为 2 点
 				const damageNum = player.storage.fdb_haomai === true ? 2 : 1;
-				await trigger.source.damage(damageNum, undefined, player);
+				await trigger.source.damage(damageNum, player);
 				game.log(player, `面子：展示【杀】，对伤害来源造成${damageNum}点伤害`);
 			} else {
 				await player.chooseToDiscard({
@@ -2101,10 +2107,8 @@ const skill = {
 			player.lose(card, ui.special);
 			target.storage.fdb_dengpao = [card];
 			target.addSkill('fdb_dengpao');
-			target.addSkill('fdb_dengpao_limit');
-			target.addSkill('fdb_dengpao_pay');
 			game.log(player, '将', card, '置于', target, '的武将牌上，称为“灯泡”');
-			player.say(['都闭上嘴,能放进去就能拿出来', '我试试！'].randomGet());
+			player.say(['这不就是个灯泡吗，放进去拿不出来？', '我试试！'].randomGet());
 		},
 		ai: {
 			order: 5,
@@ -2160,7 +2164,7 @@ const skill = {
 		},
 	},
 
-	// 灯泡：置于目标武将牌上的附加技能
+	// 灯泡：置于目标武将牌上的附加技能（限制闪 + 强制弃牌 + 回合开始可弃置，合为一个技能只显示一次）
 	fdb_dengpao: {
 		mark: true,
 		marktext: '灯泡',
@@ -2168,48 +2172,40 @@ const skill = {
 			name: '灯泡',
 			content: 'card',
 		},
-		trigger: { player: 'phaseBegin' },
-		filter(event, player) {
-			return player.storage.fdb_dengpao && player.storage.fdb_dengpao.length > 0;
-		},
-		async content(event, trigger, player) {
-			const choice = await player.chooseControl(['弃置灯泡并失去1点体力', '保留灯泡'])
-				.set('prompt', '灯泡：回合开始时，你可以弃置“灯泡”并失去1点体力')
-				.set('ai', () => '保留灯泡')
-				.forResult();
-			if (choice.control !== '弃置灯泡并失去1点体力') return;
-			const card = player.storage.fdb_dengpao[0];
-			delete player.storage.fdb_dengpao;
-			await game.cardsDiscard(card);
-			await player.loseHp();
-			player.removeSkill('fdb_dengpao');
-			player.removeSkill('fdb_dengpao_limit');
-			player.removeSkill('fdb_dengpao_pay');
-			game.log(player, '弃置了“灯泡”，失去1点体力');
-		},
-	},
-	fdb_dengpao_limit: {
-		silent: true,
+		forced: true,
 		mod: {
 			cardRespondable(card, player) {
 				if (card.name !== 'shan') return;
 				if (player.countCards('h') < 2) return false;
 			},
 		},
-	},
-	fdb_dengpao_pay: {
-		silent: true,
-		trigger: { player: 'respond' },
-		forced: true,
+		trigger: { player: ['phaseBegin', 'respond'] },
 		filter(event, player) {
+			if (event.name === 'phaseBegin') {
+				return player.storage.fdb_dengpao && player.storage.fdb_dengpao.length > 0;
+			}
 			return event.card && event.card.name === 'shan' && player.countCards('h') > 0;
 		},
 		async content(event, trigger, player) {
-			await player.chooseToDiscard({
-				position: 'h',
-				prompt: '灯泡：打出【闪】须额外弃置一张手牌',
-				forced: true,
-			}).forResult();
+			if (trigger.name === 'phaseBegin') {
+				const choice = await player.chooseControl(['弃置灯泡并失去1点体力', '保留灯泡'])
+					.set('prompt', '灯泡：回合开始时，你可以弃置“灯泡”并失去1点体力')
+					.set('ai', () => '保留灯泡')
+					.forResult();
+				if (choice.control !== '弃置灯泡并失去1点体力') return;
+				const card = player.storage.fdb_dengpao[0];
+				delete player.storage.fdb_dengpao;
+				await game.cardsDiscard(card);
+				await player.loseHp();
+				player.removeSkill('fdb_dengpao');
+				game.log(player, '弃置了“灯泡”，失去1点体力');
+			} else {
+				await player.chooseToDiscard({
+					position: 'h',
+					prompt: '灯泡：打出【闪】须额外弃置一张手牌',
+					forced: true,
+				}).forResult();
+			}
 		},
 	},
 
