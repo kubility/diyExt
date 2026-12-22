@@ -1939,7 +1939,279 @@ const skill = {
 		},
 	},
 
+	// 范德彪
+	fdb_yingzhao: {
+		audio: "ext:搬山道士/audio/skill:1",
+		enable: "phaseUse",
+		usable: 1,
+		group: ['fdb_yingzhao_clear'],
+		filterCard: true,
+		position: "h",
+		selectCard: 1,
+		selectTarget: 1,
+		filter(event, player) {
+			return player.countCards('h') > 0;
+		},
+		filterTarget(card, player, target) {
+			return player !== target;
+		},
+		check(card) {
+			return 6 - get.value(card);
+		},
+		mod: {
+			cardEnabled(card, player) {
+				if (card.name === 'sha' && player.storage.fdb_yingzhao_ban === true) return false;
+			},
+		},
+		async content(event, trigger, player) {
+			const target = event.target;
+			const hpBefore = target.hp;
+			await target.damage(1, undefined, player);
+			player.say(['左青龙，右白虎！', '鹰爪挠！'].randomGet());
+			if (target.hp < hpBefore) {
+				await player.draw();
+				game.log(player, '鹰爪命中，摸一张牌');
+			} else {
+				player.storage.fdb_yingzhao_ban = true;
+				game.log(player, '鹰爪未造成伤害，本回合不能再使用【杀】');
+			}
+		},
+		subSkill: {
+			clear: {
+				sub: true,
+				trigger: { player: 'phaseEnd' },
+				forced: true,
+				content(event, trigger, player) {
+					player.storage.fdb_yingzhao_ban = false;
+				},
+			},
+		},
+		ai: {
+			order: 6,
+			result: {
+				target(p, target) {
+					return get.attitude(p, target);
+				},
+				player: -1,
+			},
+		},
+	},
 
+	fdb_jiemeng: {
+		audio: "ext:搬山道士/audio/skill:1",
+		// 判定牌被置入 judging[0] 后才触发 judge 事件，此时方能读取到原判定牌
+		trigger: { global: 'judge' },
+		filter(event, player) {
+			return player.countCards('h') > 0;
+		},
+		check(event, player) {
+			return player.countCards('h') > 0;
+		},
+		async content(event, trigger, player) {
+			const judgeTarget = trigger.player;
+			const oldCard = judgeTarget && judgeTarget.judging && judgeTarget.judging[0];
+			if (!oldCard || typeof trigger.judge !== 'function') return;
+			const oldResult = trigger.judge(oldCard);
+			const result = await player.chooseCard({
+				position: 'h',
+				prompt: `解梦：打出一张手牌替换${get.translation(judgeTarget)}的判定牌`,
+				selectCard: 1,
+				forced: false,
+			}).forResult();
+			if (!result.bool || !result.cards || !result.cards.length) return;
+			const newCard = result.cards[0];
+			const newResult = trigger.judge(newCard);
+			// 用引擎标准的 respond 打出手牌，避免牌停留在特殊区
+			const respond = player.respond(result.cards, event.name, 'highlight', 'noOrdering');
+			judgeTarget.judging[0] = newCard;
+			if (trigger.orderingCards) trigger.orderingCards.addArray(result.cards);
+			await respond;
+			game.log(player, '打出', newCard, '替换了判定牌');
+			player.say(['梦，是现实的映射！', '我给你剖析剖析！'].randomGet());
+			if (newResult === oldResult) {
+				await player.loseHp();
+				game.log(player, '解梦结果未变，失去1点体力');
+			}
+		},
+		ai: {
+			expose: 0.1,
+			tag: { rejudge: 0.5 },
+		},
+	},
+
+	fdb_mianzi: {
+		audio: "ext:搬山道士/audio/skill:1",
+		trigger: { player: 'damageEnd' },
+		filter(event, player) {
+			return event.source && event.source !== player && player.countCards('h') > 0;
+		},
+		async content(event, trigger, player) {
+			const result = await player.chooseCard({
+				position: 'h',
+				prompt: '面子：展示一张手牌',
+				selectCard: 1,
+				forced: false,
+			}).forResult();
+			if (!result.bool || !result.cards || !result.cards.length) return;
+			const card = result.cards[0];
+			player.showCards(card);
+			player.say(['我辽北狠人还能怕你？', '苍天啊大地啊！'].randomGet());
+			if (card.name === 'sha') {
+				// 觉醒·豪迈：展示【杀】的反伤由 1 点提升为 2 点
+				const damageNum = player.storage.fdb_haomai === true ? 2 : 1;
+				await trigger.source.damage(damageNum, undefined, player);
+				game.log(player, `面子：展示【杀】，对伤害来源造成${damageNum}点伤害`);
+			} else {
+				await player.chooseToDiscard({
+					position: 'he',
+					prompt: '面子：展示的不是【杀】，须弃置一张牌',
+					forced: true,
+				}).forResult();
+				game.log(player, '面子：展示的不是【杀】，弃置一张牌');
+			}
+		},
+		ai: {
+			expose: 0.1,
+		},
+	},
+
+	fdb_tundeng: {
+		audio: "ext:搬山道士/audio/skill:1",
+		limited: true,
+		enable: 'phaseUse',
+		usable: 1,
+		filterCard: true,
+		position: 'h',
+		selectCard: 1,
+		selectTarget: 1,
+		filter(event, player) {
+			return player.countCards('h') > 0;
+		},
+		filterTarget(card, player, target) {
+			return !target.hasSkill('fdb_dengpao');
+		},
+		check(card) {
+			return 6 - get.value(card);
+		},
+		async content(event, trigger, player) {
+			const target = event.target;
+			const card = event.cards[0];
+			// 标准限定技：awakenSkill 会禁用本技能（每局一次），重开时引擎自动复位
+			player.awakenSkill(event.name);
+			player.lose(card, ui.special);
+			target.storage.fdb_dengpao = [card];
+			target.addSkill('fdb_dengpao');
+			target.addSkill('fdb_dengpao_limit');
+			target.addSkill('fdb_dengpao_pay');
+			game.log(player, '将', card, '置于', target, '的武将牌上，称为“灯泡”');
+			player.say(['都闭上嘴,能放进去就能拿出来', '我试试！'].randomGet());
+		},
+		ai: {
+			order: 5,
+			result: {
+				target(p, target) {
+					return get.attitude(p, target);
+				},
+				player: -1,
+			},
+		},
+	},
+
+	// 范德彪·觉醒技：豪迈（同一技能用标记切换形态，技能栏始终只有一个）
+	fdb_haomai: {
+		juexingji: true,
+		skillAnimation: true,
+		animationColor: 'fire',
+		group: ['fdb_haomai_draw'],
+		trigger: { player: 'phaseZhunbeiBegin' },
+		filter(event, player) {
+			return !player.storage.fdb_haomai && player.hp <= 2;
+		},
+		// 觉醒后用标记放开杀的次数（官方“咆哮”写法）
+		mod: {
+			cardUsable(card, player, num) {
+				if (player.storage.fdb_haomai === true && card.name === 'sha') return Infinity;
+			},
+		},
+		async content(event, trigger, player) {
+			// 不禁用本技能：mod 与子技能都挂在它身上，禁用会导致强化失效；靠标记防止重复觉醒
+			player.storage.fdb_haomai = true;
+			await player.recover();
+			player.popup('豪迈', 'fire');
+			player.say(['论成败，人生豪迈，大不了从头再来！', '小树不倒，我就不倒！'].randomGet());
+			game.log(player, '觉醒·豪迈：回复1点体力，此后使用【杀】无次数限制，失去体力后摸牌，【面子】反伤+1');
+		},
+		subSkill: {
+			draw: {
+				sub: true,
+				trigger: { player: 'loseHpEnd' },
+				forced: true,
+				filter(event, player) {
+					return player.storage.fdb_haomai === true;
+				},
+				async content(event, trigger, player) {
+					await player.draw();
+					game.log(player, '豪迈：失去体力，摸一张牌');
+				},
+			},
+		},
+		ai: {
+			expose: 0.1,
+		},
+	},
+
+	// 灯泡：置于目标武将牌上的附加技能
+	fdb_dengpao: {
+		mark: true,
+		marktext: '灯泡',
+		intro: {
+			name: '灯泡',
+			content: 'card',
+		},
+		trigger: { player: 'phaseBegin' },
+		filter(event, player) {
+			return player.storage.fdb_dengpao && player.storage.fdb_dengpao.length > 0;
+		},
+		async content(event, trigger, player) {
+			const choice = await player.chooseControl(['弃置灯泡并失去1点体力', '保留灯泡'])
+				.set('prompt', '灯泡：回合开始时，你可以弃置“灯泡”并失去1点体力')
+				.set('ai', () => '保留灯泡')
+				.forResult();
+			if (choice.control !== '弃置灯泡并失去1点体力') return;
+			const card = player.storage.fdb_dengpao[0];
+			delete player.storage.fdb_dengpao;
+			await game.cardsDiscard(card);
+			await player.loseHp();
+			player.removeSkill('fdb_dengpao');
+			player.removeSkill('fdb_dengpao_limit');
+			player.removeSkill('fdb_dengpao_pay');
+			game.log(player, '弃置了“灯泡”，失去1点体力');
+		},
+	},
+	fdb_dengpao_limit: {
+		silent: true,
+		mod: {
+			cardRespondable(card, player) {
+				if (card.name !== 'shan') return;
+				if (player.countCards('h') < 2) return false;
+			},
+		},
+	},
+	fdb_dengpao_pay: {
+		silent: true,
+		trigger: { player: 'respond' },
+		forced: true,
+		filter(event, player) {
+			return event.card && event.card.name === 'shan' && player.countCards('h') > 0;
+		},
+		async content(event, trigger, player) {
+			await player.chooseToDiscard({
+				position: 'h',
+				prompt: '灯泡：打出【闪】须额外弃置一张手牌',
+				forced: true,
+			}).forResult();
+		},
+	},
 
 };
 

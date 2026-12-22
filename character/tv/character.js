@@ -105,6 +105,14 @@ const character = {
 		hp: 4,
 		skills: ["haodu", "fengyuan"],
 	},
+
+	// 范德彪
+	fdb_fandebiao: {
+		sex: "male",
+		group: "qun",
+		hp: 4,
+		skills: ["fdb_yingzhao", "fdb_jiemeng", "fdb_mianzi", "fdb_tundeng", "fdb_haomai"],
+	},
 };
 for (let i in character) {
 	character[i].img = "extension/搬山道士/image/character/tv/" + i + ".jpg";
