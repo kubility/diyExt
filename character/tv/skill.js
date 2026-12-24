@@ -2164,7 +2164,7 @@ const skill = {
 		},
 	},
 
-	// 灯泡：置于目标武将牌上的附加技能（限制闪 + 强制弃牌 + 回合开始可弃置，合为一个技能只显示一次）
+	// 灯泡：置于目标武将牌上的附加技能（使用或打出牌须额外弃牌否则无效 + 回合开始可弃置，合为一个技能只显示一次）
 	fdb_dengpao: {
 		mark: true,
 		marktext: '灯泡',
@@ -2173,39 +2173,66 @@ const skill = {
 			content: 'card',
 		},
 		forced: true,
-		mod: {
-			cardRespondable(card, player) {
-				if (card.name !== 'shan') return;
-				if (player.countCards('h') < 2) return false;
-			},
-		},
-		trigger: { player: ['phaseBegin', 'respond'] },
+		trigger: { player: ['phaseBegin', 'useCard', 'respond'] },
 		filter(event, player) {
 			if (event.name === 'phaseBegin') {
 				return player.storage.fdb_dengpao && player.storage.fdb_dengpao.length > 0;
 			}
-			return event.card && event.card.name === 'shan' && player.countCards('h') > 0;
+			// 任何使用或打出的牌都要为“灯泡”额外付出代价
+			return !!event.card;
 		},
 		async content(event, trigger, player) {
 			if (trigger.name === 'phaseBegin') {
-				const choice = await player.chooseControl(['弃置灯泡并失去1点体力', '保留灯泡'])
-					.set('prompt', '灯泡：回合开始时，你可以弃置“灯泡”并失去1点体力')
-					.set('ai', () => '保留灯泡')
+				// AI 评估（牌价值口径：get.value，1点体力≈2）：
+				//   移除成本 = 弃光手牌装备（摸牌阶段会补两张，旧牌约可补回两张价值）+ 失去1点体力（残血时更贵）
+				//   保留成本 = 灯泡存续期间（别人的回合）自己每用/打一张牌都要多弃1张牌，按平均多弃2张估算
+				const ownCards = player.getCards('he');
+				const dengCard = player.storage.fdb_dengpao[0];
+				let sumValue = ownCards.reduce((s, c) => s + get.value(c, player), 0);
+				if (dengCard) sumValue += get.value(dengCard, player);
+				const avgValue = ownCards.length ? sumValue / ownCards.length : 2;
+				const discardCost = Math.max(0, sumValue - 2 * avgValue); // 弃牌后摸两张补回两张的价值
+				const hpCost = player.hp <= 1 ? 99 : player.hp === 2 ? 4 : 2; // 体力≤2时掉1血有濒死风险
+				const keepCost = 2 * avgValue;
+				const aiChoice = discardCost + hpCost <= keepCost ? '弃置所有牌并失去1点体力' : '保留灯泡';
+				const choice = await player.chooseControl(['弃置所有牌并失去1点体力', '保留灯泡'])
+					.set('prompt', '灯泡：回合开始时，你可以弃置所有牌并失去1点体力，然后移除“灯泡”效果')
+					.set('ai', () => aiChoice)
 					.forResult();
-				if (choice.control !== '弃置灯泡并失去1点体力') return;
-				const card = player.storage.fdb_dengpao[0];
+				if (choice.control !== '弃置所有牌并失去1点体力') return;
+				const dengCards = player.storage.fdb_dengpao.slice();
 				delete player.storage.fdb_dengpao;
-				await game.cardsDiscard(card);
+				if (ownCards.length) await player.discard(ownCards);
+				if (dengCards.length) await game.cardsDiscard(dengCards);
 				await player.loseHp();
 				player.removeSkill('fdb_dengpao');
-				game.log(player, '弃置了“灯泡”，失去1点体力');
-			} else {
-				await player.chooseToDiscard({
+				game.log(player, '弃置了所有牌并失去1点体力，移除了“灯泡”效果');
+				return;
+			}
+			// 使用或打出的牌：须额外弃置一张手牌
+			if (player.countCards('h') > 0) {
+				const result = await player.chooseToDiscard({
 					position: 'h',
-					prompt: '灯泡：打出【闪】须额外弃置一张手牌',
+					prompt: `灯泡：${trigger.name === 'respond' ? '打出' : '使用'}${get.translation(trigger.card)}须额外弃置一张手牌`,
 					forced: true,
 				}).forResult();
+				if (result && result.bool) {
+					game.log(player, '灯泡：额外弃置一张手牌，此牌生效');
+					return;
+				}
 			}
+			// 无法额外弃牌 → 此牌无效
+			if (trigger.name === 'respond') {
+				// 打出牌：把对应的“询问打出”结果判为未打出（南蛮/决斗/万箭齐发等据此判定失效）
+				const parent = trigger.getParent();
+				if (parent && parent.name === 'chooseToRespond' && parent.result && parent.result.bool) {
+					parent.result.bool = false;
+				}
+			} else {
+				// 使用牌：官方 shanxie 写法，结算时直接跳过（content.js useCard 各步均判断 all_excluded）
+				trigger.all_excluded = true;
+			}
+			game.log(player, '灯泡：未额外弃牌，此牌无效');
 		},
 	},
 
