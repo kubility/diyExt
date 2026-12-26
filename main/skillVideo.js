@@ -20,16 +20,18 @@ const skillVideo = {
 	 */
 	playSkillVideoPromise(param) {
 		let event = game.createEvent("playSkillVideoPromise");
-		event.setContent(function () {
+		event.setContent(async function () {
 			"step 0";
 			let param = event.param;
 			let callback = param.callback;
-			game.pause();
+			const pause = game.pause();
 			param.callback = function () {
 				if (callback) callback();
 				game.resume();
 			};
 			event.skillVideo.playSkillVideo(param);
+			// 等待视频结束（或播放失败）恢复游戏后，本事件才完成，技能结算才会继续
+			await pause;
 		})
 			.set("skillVideo", skillVideo)
 			.set("param", param);
@@ -79,9 +81,17 @@ const skillVideo = {
 		video.addEventListener("ended", finish);
 		// 视频加载/解码失败时也要恢复游戏，避免永久暂停
 		video.addEventListener("error", finish);
-		// 浏览器可能因自动播放策略拒绝播放，吞掉异常避免中断游戏
+		// 浏览器可能因自动播放策略拒绝有声播放：先静音重试，仍失败则立即恢复游戏，避免永久暂停
 		let playing = video.play();
-		if (playing && typeof playing.catch === "function") playing.catch(() => {});
+		if (playing && typeof playing.catch === "function") {
+			playing.catch(() => {
+				video.muted = true;
+				const retry = video.play();
+				if (retry && typeof retry.catch === "function") {
+					retry.catch(() => finish());
+				}
+			});
+		}
 		if (ui.backgroundMusic) ui.backgroundMusic.pause();
 	},
 };

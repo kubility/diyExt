@@ -75,6 +75,17 @@ export async function precontent(config, pack) {
 		console.log("万恶之源分组加载完成");
 	}
 
+	// 加载 AI娘分组
+	if (lib.config.extension_搬山道士_ainiang) {
+		// 添加智势力
+		lib.group.push('zhi');
+		lib.translate.zhi = '智';
+		lib.translate.zhiColor = '#66CCFF';
+		lib.groupnature.zhi = 'water';
+		await loadPack("ainiang", "AI娘", ["character"]);
+		console.log("AI娘分组加载完成");
+	}
+
 	//================格叽格叽格叽格叽====================
 	//加载卡牌
 	if (lib.config.extension_搬山道士_dgch) {

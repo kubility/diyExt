@@ -60,6 +60,13 @@ const config = {
 		intro: "万恶之源系列角色",
 	},
 
+	// AI娘系列
+	ainiang: {
+		name: "AI娘",
+		init: true,
+		intro: "八位AI娘独立武将，Token即手牌，记忆与MCP共用体系",
+	},
+
 	tip2: {
 		name: ui.joint`
 			<hr aria-hidden="true">

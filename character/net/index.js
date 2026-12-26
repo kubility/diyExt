@@ -11,5 +11,9 @@ game.import("character", function () {
 		characterIntro,
 		skill,
 		translate,
+		characterTitle: {
+			huagulang: "一步生风",
+			guzilang: "抖落风尘",
+		},
 	};
 });
