@@ -17,6 +17,8 @@ H.getPlayStack = function () {
 
 H.pushPlayStack = function (card) {
 	if (!card || !card.name || !lib.card[get.name(card)]) return;
+	// 【记忆】产出的虚拟牌不入栈，否则虚拟牌打出后会再次入栈，形成无限「记忆套娃」
+	if (card.storage && card.storage.vanish) return;
 	const stack = H.getPlayStack();
 	stack.push({
 		name: get.name(card),
@@ -28,11 +30,34 @@ H.pushPlayStack = function (card) {
 	if (stack.length > 5) stack.shift();
 };
 
-/** 弃置指定角色 1 张手牌，取消时返回 false */
-H.discardHand = async function (player, prompt) {
-	const res = await player.chooseCard("h", true, prompt || "弃置一张手牌").forResult();
+/**
+ * 主动技发动次数：引擎 useSkill 在 content 执行前就计入 usable，
+ * 导致玩家在 content 里取消弃牌也白费次数。这里改为只有成功弃牌后才计数。
+ * 以 player.phaseNumber 为键，跨回合自动重置。
+ */
+H.usedCount = function (player, skill) {
+	const rec = player.storage.ainiangUse;
+	if (!rec) return 0;
+	const entry = rec[skill];
+	return entry && entry.phase === player.phaseNumber ? entry.count : 0;
+};
+H.markUsed = function (player, skill) {
+	if (!player.storage.ainiangUse) player.storage.ainiangUse = {};
+	const rec = player.storage.ainiangUse;
+	const entry = rec[skill];
+	if (entry && entry.phase === player.phaseNumber) entry.count++;
+	else rec[skill] = { phase: player.phaseNumber, count: 1 };
+};
+
+/** 弃置指定角色 1 张手牌，取消时返回 false（不强弃：只剩 1 张时也由玩家自己决定） */
+H.discardHand = async function (player, prompt, skill) {
+	const res = await player
+		.chooseCard("h", prompt || "弃置一张手牌")
+		.set("ai", (card) => 7 - get.value(card))
+		.forResult();
 	if (!res || !res.bool || !res.cards || !res.cards.length) return false;
 	await player.discard(res.cards);
+	if (skill) H.markUsed(player, skill);
 	return true;
 };
 
@@ -174,6 +199,8 @@ H.makeMcpCopySkill = function (baseName) {
 		},
 	};
 	lib.translate[id] = get.translation(baseName);
+	// 引擎角色面板对技能名强制 slice(0,2)，不设 _ab 会把 3 字以上技能名截断
+	lib.translate[id + "_ab"] = "【MCP·" + get.translation(baseName) + "】";
 	lib.translate[id + "_info"] = lib.translate[baseName + "_info"] || "";
 	return id;
 };
@@ -184,24 +211,23 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 1,
 		// subSkill 必须由 group 显式挂载，否则引擎不会注册其触发器
 		group: ["ainiang_memory_stack"],
 		filter(event, player) {
-			return player.countCards("h") > 0 && lib.ainiang.getPlayStack().length > 0;
+			return player.countCards("h") > 0 && lib.ainiang.getPlayStack().length > 0 &&
+				lib.ainiang.usedCount(player, "ainiang_memory") < 1;
 		},
 		ai: {
 			order: 6,
 		},
 		async content(event, trigger, player) {
-			// 先锁定栈顶有效快照，避免弃牌交互期间栈被其他 AI 娘改动导致白弃
-			const stack = lib.ainiang.getPlayStack();
-			const snap = stack[stack.length - 1];
-			if (!snap || !lib.card[snap.name]) return;
-			const ok = await lib.ainiang.discardHand(player, "记忆：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "记忆：是否弃置一张手牌？", "ainiang_memory");
 			if (!ok) return;
-			const idx = stack.lastIndexOf(snap);
-			if (idx < 0) return;
+			// 弃牌成功后取当前栈顶：不预先锁定快照，避免交互期间栈被他人消耗导致白弃
+			const stack = lib.ainiang.getPlayStack();
+			const idx = stack.length - 1;
+			const snap = stack[idx];
+			if (!snap || !lib.card[snap.name]) return;
 			stack.splice(idx, 1);
 			const card = game.createCard(snap.name, snap.suit, snap.number, snap.nature);
 			if (card) {
@@ -283,6 +309,7 @@ const skill = {
 					for (const defId of _status.ainiangMcpDefs || []) {
 						delete lib.skill[defId];
 						delete lib.translate[defId];
+						delete lib.translate[defId + "_ab"];
 						delete lib.translate[defId + "_info"];
 					}
 					_status.ainiangMcpDefs = [];
@@ -325,9 +352,9 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 1,
 		filter(event, player) {
-			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1);
+			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1) &&
+				lib.ainiang.usedCount(player, "ainiang_shudan") < 1;
 		},
 		selectTarget: 1,
 		filterTarget(card, player, target) {
@@ -337,7 +364,7 @@ const skill = {
 			order: 7,
 		},
 		async content(event, trigger, player) {
-			const ok = await lib.ainiang.discardHand(player, "数蛋：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "数蛋：是否弃置一张手牌？", "ainiang_shudan");
 			if (!ok) return;
 			lib.ainiang.say(player, ["1、2、3……13 个鸡蛋", "数数鸡蛋", "第 13 个鸡蛋给你"]);
 			await player.draw(4);
@@ -363,9 +390,10 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 2,
 		filter(event, player) {
-			return player.countCards("h") > 1 && !player.storage.ainiang_baifan_ban && lib.ainiang.aiHasTarget(player, true, 1);
+			return player.countCards("h") > 1 && !player.storage.ainiang_baifan_ban &&
+				lib.ainiang.aiHasTarget(player, true, 1) &&
+				lib.ainiang.usedCount(player, "ainiang_baifan") < 2;
 		},
 		selectTarget: 1,
 		filterTarget(card, player, target) {
@@ -375,7 +403,7 @@ const skill = {
 			order: 7,
 		},
 		async content(event, trigger, player) {
-			const ok = await lib.ainiang.discardHand(player, "白饭：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "白饭：是否弃置一张手牌？", "ainiang_baifan");
 			if (!ok) return;
 			lib.ainiang.say(player, ["摸鱼外包一下", "这活交给别人吧", "吃白饭了"]);
 			await player.draw(3);
@@ -408,9 +436,9 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 1,
 		filter(event, player) {
-			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, false, 1);
+			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, false, 1) &&
+				lib.ainiang.usedCount(player, "ainiang_bidan") < 1;
 		},
 		selectTarget: 1,
 		filterTarget(card, player, target) {
@@ -420,7 +448,7 @@ const skill = {
 			order: 7,
 		},
 		async content(event, trigger, player) {
-			const ok = await lib.ainiang.discardHand(player, "逼单：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "逼单：是否弃置一张手牌？", "ainiang_bidan");
 			if (!ok) return;
 			lib.ainiang.say(player, ["开会员吗？", "办个会员吧", "续费限时优惠"]);
 			const target = event.targets[0];
@@ -486,11 +514,11 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 1,
 		// subSkill 必须由 group 显式挂载，否则引擎不会注册其触发器
 		group: ["ainiang_lingdan_lost", "ainiang_lingdan_clean"],
 		filter(event, player) {
-			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1);
+			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1) &&
+				lib.ainiang.usedCount(player, "ainiang_lingdan") < 1;
 		},
 		selectTarget: [1, 2],
 		filterTarget(card, player, target) {
@@ -500,7 +528,7 @@ const skill = {
 			order: 7,
 		},
 		async content(event, trigger, player) {
-			const ok = await lib.ainiang.discardHand(player, "领蛋：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "领蛋：是否弃置一张手牌？", "ainiang_lingdan");
 			if (!ok) return;
 			lib.ainiang.say(player, ["送鸡蛋啦", "免费额度领一下", "赛博鸡蛋到货"]);
 			for (const target of event.targets) {
@@ -571,9 +599,9 @@ const skill = {
 		// 音频走本扩展目录：extension/搬山道士/audio/skill/ainiang_<技能id>1.mp3、2.mp3
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
-		usable: 1,
 		filter(event, player) {
-			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1);
+			return player.countCards("h") > 0 && lib.ainiang.aiHasTarget(player, true, 1) &&
+				lib.ainiang.usedCount(player, "ainiang_baoqian") < 1;
 		},
 		selectTarget: 1,
 		filterTarget(card, player, target) {
@@ -583,13 +611,13 @@ const skill = {
 			order: 7,
 		},
 		async content(event, trigger, player) {
-			const ok = await lib.ainiang.discardHand(player, "抱歉：弃置一张手牌");
+			const ok = await lib.ainiang.discardHand(player, "抱歉：是否弃置一张手牌？", "ainiang_baoqian");
 			if (!ok) return;
 			const target = event.targets[0];
 			if (!target || !target.isIn()) return;
 			const choice = await lib.ainiang.chooseTextButton(
 				target,
-				"极其：猜Gemini的手牌中是否有【杀】？",
+				"抱歉：猜" + get.translation(player.name) + "的手牌中是否有【杀】？",
 				[["yes", "有【杀】"], ["no", "没有【杀】"]],
 				() => Math.random()
 			);

@@ -367,7 +367,9 @@ const skill = {
 	huagulang_shanshen: {
 		trigger: { player: "damageBegin4" },
 		filter(event, player) {
+			// 带 cost 的触发技不走 info.check / info.ai.check，AI 态度必须在 filter 里拦截
 			return event.num > 0 && player.countCards("he") > 0 &&
+				(!event.source || lib.netDance.attitudeOK(player, event.source, false)) &&
 				lib.netDance.shanshenCandidates(player, event.source).length > 0;
 		},
 		async cost(event, trigger, player) {
@@ -403,11 +405,6 @@ const skill = {
 			trigger.player = target;
 			player.say(["您呐，砍偏了。", "腰一拧，影就散了。"].randomGet());
 			await lib.netDance.playVideo("huagulang/shanshen.mp4");
-		},
-		ai: {
-			check(event, player) {
-				return lib.netDance.isAI(player) ? (!event.source || get.attitude(player, event.source) < 0) : true;
-			},
 		},
 	},
 
@@ -529,6 +526,7 @@ const skill = {
 			let guard = 0;
 			let count = 0;
 			let broken = false;
+			let brokenTarget = null;
 			while (cur && cur !== player && guard++ < 30) {
 				if (cur.isIn()) {
 					lib.netDance.shakePlayer(cur);
@@ -547,12 +545,16 @@ const skill = {
 						count++;
 					} else {
 						broken = true;
+						brokenTarget = cur;
 						break;
 					}
 				}
 				cur = cur.next;
 			}
-			await player.draw(count + (broken ? 1 : 2));
+			if (brokenTarget && brokenTarget.isIn()) {
+				await brokenTarget.damage(1, player);
+			}
+			if (player.isIn()) await player.draw(count + (broken ? 1 : 2));
 			game.log(
 				player,
 				"起劲",
@@ -560,7 +562,7 @@ const skill = {
 				"，",
 				count,
 				"名角色跟着抖",
-				broken ? "，劲断在半路" : "，全场抖透"
+				brokenTarget ? "，劲断在" + get.translation(brokenTarget.name) + "身上" : "，全场抖透"
 			);
 			if (!broken) player.say("隆咚哐——！");
 		},
@@ -631,11 +633,6 @@ const skill = {
 			}
 			await lib.netDance.playVideo("guzilang/yatou.mp4");
 			player.say(["我不听，你也别想留。", "这鼓点，你打你的。"].randomGet());
-		},
-		ai: {
-			check(event, player) {
-				return lib.netDance.isAI(player) ? get.attitude(player, event.player) < 0 : true;
-			},
 		},
 	},
 
