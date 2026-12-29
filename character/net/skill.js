@@ -18,11 +18,11 @@ ND.isAI = function (player) {
 	return !!(player && player.isUnderControl && player.isUnderControl());
 };
 
-/** AI 态度筛选：positive=true 只找友方，false 只找敌方 */
+/** AI 态度筛选：positive=true 排除明确敌人，false 排除明确队友（normal 未明身份时 att 可为 0） */
 ND.attitudeOK = function (player, target, positive) {
 	if (!ND.isAI(player)) return true;
 	const att = get.attitude(player, target);
-	return positive ? att > 0 : att < 0;
+	return positive ? att >= 0 : att <= 0;
 };
 
 /** 当前正在被【摇头】处理的延时锦囊（供 chooseTarget 的 filterTarget 反编译读取） */

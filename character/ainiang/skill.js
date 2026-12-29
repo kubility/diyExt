@@ -75,13 +75,16 @@ H.say = function (player, lines) {
 
 /**
  * AI 专属态度判定：只在 AI 托管时生效，人类玩家不受任何限制。
- * positive=true 要求对目标态度 > 0（己方/队友）；positive=false 要求态度 < 0（敌方）。
+ * 引擎 rawAttitude 在 normal 难度且身份未明时返回 0（中立），
+ * 若用 >0 / <0 严格判断，AI 在身份明朗前所有增益/干扰技都会全部瘫痪。
+ * 改为 positive=true 排除明确敌人（att>=0）、positive=false 排除明确队友（att<=0），
+ * 与「只帮自己人 / 只干扰外人」的意图一致。
  * 必须挂在 lib.ainiang 上，供 StepCompiler 反编译的 filter/filterTarget 调用。
  */
 H.aiAttitude = function (player, target, positive = true) {
 	if (!player || !player.isUnderControl() || !target || !target.isIn()) return true;
 	const att = get.attitude(player, target);
-	return positive ? att > 0 : att < 0;
+	return positive ? att >= 0 : att <= 0;
 };
 
 /** AI 托管时是否存在足够数量符合态度要求的目标，避免无合法目标时白弃牌 */
@@ -113,6 +116,7 @@ H.copyableSkills = function (target) {
 		if (info.forced || info.locked || info.awake || info.zhuSkill || info.limited || info.charlotte || info.hiddenSkill) return false;
 		// 带 group / subSkill 的技能（含 round 技自动挂载的 _roundcount）在复制者身上无法完整复现，一律排除
 		if (info.group || (info.subSkill && Object.keys(info.subSkill).length)) return false;
+		// 只复制「需要发动」的技能：主动技（enable）与非锁定/非强制的触发技（trigger）
 		if (!info.enable && !info.trigger) return false;
 		// 统一消耗会覆盖 info.cost，带自定义 cost 的触发技在复制后原消耗会丢失，保守排除
 		if (info.cost) return false;
@@ -296,6 +300,9 @@ const skill = {
 				popup: false,
 				silent: true,
 				filter(event, player) {
+					// 只在自己的回合末清理：否则场上另一名 AI娘的 phaseAfter 会提前清掉
+					// 全局待删池与 _status.ainiangMcpPhase，导致【领蛋】涨价判定失效
+					if (event.player !== player) return false;
 					return !!(
 						(player.storage.ainiang_mcp_copies && player.storage.ainiang_mcp_copies.length) ||
 						(_status.ainiangMcpDefs && _status.ainiangMcpDefs.length)
@@ -311,6 +318,7 @@ const skill = {
 						delete lib.translate[defId];
 						delete lib.translate[defId + "_ab"];
 						delete lib.translate[defId + "_info"];
+						if (lib.ainiang.mcpBases) delete lib.ainiang.mcpBases[defId];
 					}
 					_status.ainiangMcpDefs = [];
 					_status.ainiangMcpPhase = null;
@@ -391,7 +399,8 @@ const skill = {
 		audio: "ext:搬山道士/audio/skill:2",
 		enable: "phaseUse",
 		filter(event, player) {
-			return player.countCards("h") > 1 && !player.storage.ainiang_baifan_ban &&
+			// 流程是弃1→摸3→交1，只需起始有1张手牌即可完成，不必要求>1
+			return player.countCards("h") > 0 && !player.storage.ainiang_baifan_ban &&
 				lib.ainiang.aiHasTarget(player, true, 1) &&
 				lib.ainiang.usedCount(player, "ainiang_baifan") < 2;
 		},
@@ -645,8 +654,12 @@ const skill = {
 		round: 1,
 		filter(event, player) {
 			const source = event.player;
-			return source && source !== player && source.isIn() && source.countCards("h") > 0 &&
-				source.getHistory("useCard").length >= 2 && lib.ainiang.aiAttitude(player, source, false);
+			if (!source || source === player || !source.isIn() || !lib.ainiang.aiAttitude(player, source, false)) return false;
+			// 引擎在 useCard 开始时就把当前牌记入 useCard 历史，必须排除当前牌，
+			// 否则「已使用过至少2张牌」实际会变成「含此牌共2张」（此前只用1张）
+			const curUse = event.getParent("useCard");
+			const used = source.getHistory("useCard").filter(e => e !== curUse).length;
+			return used >= 2;
 		},
 		async cost(event, trigger, player) {
 			return await lib.ainiang.costDiscard(event, "封号：弃置一张手牌");
@@ -659,7 +672,7 @@ const skill = {
 			if (parent && parent.triggeredTargets2) parent.triggeredTargets2.remove(player);
 			trigger.untrigger();
 			if (source && source.isIn()) {
-				await source.discardPlayerCard(source, "h", true);
+				if (source.countCards("h") > 0) await source.discardPlayerCard(source, "h", true);
 				// 按「本回合不能再使用牌」绑定到当前回合末，而非 source 自己的出牌阶段末；
 				// 否则 source 若在回合外使用牌，禁牌会跨到其下一个出牌阶段末才摘除
 				source.addTempSkill("ainiang_fenghao_ban", { global: "phaseAfter" });
@@ -690,9 +703,15 @@ const skill = {
 			lib.ainiang.say(player, ["稳稳接住你", "别慌，我在", "端水时间到"]);
 			trigger.player = player;
 			await player.draw(3);
+			// 承接伤害后若自己已阵亡，不再结算服务费
+			if (!player.isIn() || !victim.isIn()) return;
 			if (victim.countCards("h") > 0) {
 				lib.ainiang.say(player, ["与神对话很贵", "服务费收一下", "免责声明：这不算我打的"]);
-				await player.gainPlayerCard(victim, "h", true);
+				// 「其须再给你1张」由被救者自己交出，而不是接住者直接挑对方手牌
+				const res = await victim.chooseCard("h", true, "接住：交出一张手牌作为服务费").forResult();
+				if (res && res.bool && res.cards && res.cards.length) {
+					await victim.give(res.cards[0], player);
+				}
 			}
 		},
 	},
@@ -730,6 +749,9 @@ const skill = {
 	},
 
 	ainiang_haoya_pay: {
+		// 引擎 gameEvent.trigger 在收集 hook 前先按 expire 删除 tempSkill，
+		// 因此 trigger 不能与 expire 同为 phaseAfter，否则「还牌」永远不会执行。
+		// 挂在更早的 phaseUseAfter（出牌阶段结束时），expire 仍是 phaseAfter 兜底防残留。
 		trigger: {
 			player: "phaseUseAfter",
 		},
