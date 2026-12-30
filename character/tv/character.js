@@ -113,6 +113,15 @@ const character = {
 		hp: 4,
 		skills: ["fdb_yingzhao", "fdb_jiemeng", "fdb_mianzi", "fdb_tundeng", "fdb_haomai"],
 	},
+
+	// 吴敬中
+	qf_wzj_wujingzhong: {
+		sex: "male",
+		group: "qun",
+		hp: 4,
+		skills: ["qf_wzj_duzhao", "qf_wzj_pangke", "qf_wzj_liulu", "qf_wzj_wuwang", "qf_wzj_yelu"],
+		tags: ["des:电视剧《潜伏》中的天津站站长，老谋深算、贪财好物，金句频出。"],
+	},
 };
 for (let i in character) {
 	character[i].img = "extension/搬山道士/image/character/tv/" + i + ".jpg";

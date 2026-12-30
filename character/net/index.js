@@ -12,6 +12,8 @@ game.import("character", function () {
 		skill,
 		translate,
 		characterTitle: {
+			mabaoguo: "闪电五连鞭",
+			lyg_jiefei: "扫荡超商",
 			huagulang: "一步生风",
 			guzilang: "抖落风尘",
 		},

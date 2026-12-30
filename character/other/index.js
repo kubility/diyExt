@@ -8,6 +8,12 @@ game.import("character", function () {
 	return {
 		name: "other",
 		character,
+		characterTitle: {
+			heiyiren: "无名黑衣",
+			guanlidashi: "时间管理",
+			"yldb": "闹够了没",
+			"毒刘备": "毒枭皇叔",
+		},
 		characterIntro,
 		skill,
 		translate,

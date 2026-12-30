@@ -1,5 +1,13 @@
 import { lib, game, ui, get, ai, _status } from "../../main/utils.js";
 
+// 吴敬中装备分类辅助（equip3/4/6 为坐骑，equip2 为防具，equip5 为宝物）
+const WZJ_HORSE = ["equip3", "equip4", "equip6"];
+const WZJ_ARMOR = ["equip2"];
+const WZJ_TREASURE = ["equip5"];
+const isWzjHorse = (card) => get.subtypes(card).some((s) => WZJ_HORSE.includes(s));
+const isWzjArmorOrTreasure = (card) =>
+	get.subtypes(card).some((s) => WZJ_ARMOR.includes(s) || WZJ_TREASURE.includes(s));
+
 /** @type { importCharacterConfig['skill'] } */
 const skill = {
 	//孙悟空
@@ -2233,6 +2241,372 @@ const skill = {
 				trigger.all_excluded = true;
 			}
 			game.log(player, '灯泡：未额外弃牌，此牌无效');
+		},
+	},
+
+	// 吴敬中
+	qf_wzj_duzhao: {
+		audio: "ext:搬山道士/audio/skill:2",
+		trigger: { target: "useCardToTargeted" },
+		filter(event, player) {
+			return event.player !== player && player.countDiscardableCards(player, "he") > 0;
+		},
+		check(event, player) {
+			return get.effect(player, event.card, event.player, player) < 0;
+		},
+		async cost(event, trigger, player) {
+			event.result = await player.chooseToDiscard({
+				prompt: get.prompt("qf_wzj_duzhao"),
+				position: "he",
+				forced: true,
+			}).set("ai", (card) => 6 - get.value(card)).forResult();
+		},
+		async content(event, trigger, player) {
+			const source = trigger.player;
+			// 官方「令此牌对自己无效」写法：从目标列表与待触发目标列表中移除
+			trigger.targets.remove(player);
+			trigger.getParent().triggeredTargets4?.remove(player);
+			trigger.untrigger();
+			player.say("峨眉峰，还他妈独照，颇具浪漫主义气质啊！");
+			game.log(player, "发动【独照】，令", source, "使用的", trigger.card, "对自己无效");
+			const hand = source.getCards("h");
+			if (!hand.length) return;
+			await player.viewCards(`${get.translation(source)}的手牌`, hand);
+			// get.type2 将延时锦囊（type:"delay"）一并归入锦囊
+			if (!hand.some((card) => get.type2(card) === "trick")) return;
+			const pick = await player.choosePlayerCard({
+				target: source,
+				position: "h",
+				visible: true,
+				forced: false,
+				prompt: "独照：选择一张锦囊牌交给一名其他角色",
+				filterButton(button) {
+					return get.type2(button.link) === "trick";
+				},
+				ai(button) {
+					return get.value(button.link, player);
+				},
+			}).forResult();
+			if (!pick.bool || !pick.cards?.length) return;
+			const card = pick.cards[0];
+			const targetRes = await player.chooseTarget({
+				prompt: "独照：选择除该角色外的一名角色，将锦囊牌交给其",
+				filterTarget(card2, p, target) {
+					return target !== source;
+				},
+				ai(target) {
+					return get.attitude(player, target);
+				},
+			}).forResult();
+			if (!targetRes.bool || !targetRes.targets?.length) return;
+			const receiver = targetRes.targets[0];
+			await source.give(card, receiver, true);
+			game.log(player, "将", card, "交给", receiver);
+		},
+		ai: {
+			expose: 0.1,
+		},
+	},
+
+	qf_wzj_pangke: {
+		audio: "ext:搬山道士/audio/skill:2",
+		enable: "phaseUse",
+		usable: 1,
+		filterCard() {
+			return false;
+		},
+		selectCard: -1,
+		selectTarget: 1,
+		filter(event, player) {
+			return game.hasPlayer((t) => t !== player && t.getCards("e", isWzjHorse).length > 0);
+		},
+		filterTarget(card, player, target) {
+			return target !== player && target.getCards("e", isWzjHorse).length > 0;
+		},
+		async content(event, trigger, player) {
+			const target = event.target;
+			const res = await player.choosePlayerCard({
+				target,
+				position: "e",
+				visible: true,
+				forced: true,
+				prompt: `庞克：选择${get.translation(target)}的一张坐骑牌转移给你`,
+				filterButton(button) {
+					return isWzjHorse(button.link);
+				},
+				ai(button) {
+					return get.value(button.link, player);
+				},
+			}).forResult();
+			const card = res.cards?.[0];
+			if (!card) return;
+			await target.give(card, player, true);
+			game.log(player, "庞克：获得", target, "的", card);
+			player.say("你连这个都不懂？就是陈纳德坐的那种啊！");
+			// canEquip 第二参传 true 才允许替换已装备的同类装备
+			if (player.canEquip(card, true)) {
+				const choice = await player.chooseControl(["装备此坐骑", "收入手牌"])
+					.set("prompt", "庞克：是否将获得的坐骑牌装备到装备区？")
+					.set("ai", () => "装备此坐骑")
+					.forResult();
+				if (choice.control === "装备此坐骑") {
+					await player.equip(card);
+				}
+			}
+		},
+		ai: {
+			order: 6,
+			result: {
+				target(p, target) {
+					return get.attitude(p, target);
+				},
+				player: 1,
+			},
+		},
+	},
+
+	qf_wzj_liulu: {
+		audio: "ext:搬山道士/audio/skill:1",
+		enable: "phaseUse",
+		usable: 1,
+		filterCard() {
+			return false;
+		},
+		selectCard: -1,
+		selectTarget: 1,
+		filter(event, player) {
+			return game.hasPlayer((t) => t !== player && t.getCards("e", isWzjArmorOrTreasure).length > 0);
+		},
+		filterTarget(card, player, target) {
+			return target !== player && target.getCards("e", isWzjArmorOrTreasure).length > 0;
+		},
+		async content(event, trigger, player) {
+			const target = event.target;
+			player.say("总是要解甲归田的，得给自己留条后路。");
+			await player.useSkill("qf_wzj_jiejia", [target]).set("addCount", false);
+		},
+		ai: {
+			order: 6,
+			result: {
+				target(p, target) {
+					return get.attitude(p, target);
+				},
+				player: 1,
+			},
+		},
+	},
+	// 由【留路】发动的子技能，对应描述中的「发动【解甲归田】」
+	qf_wzj_jiejia: {
+		sourceSkill: "qf_wzj_liulu",
+		filterTarget(card, player, target) {
+			return target !== player && target.getCards("e", isWzjArmorOrTreasure).length > 0;
+		},
+		async content(event, trigger, player) {
+			const target = event.target;
+			const cards = target.getCards("e", isWzjArmorOrTreasure);
+			if (!cards.length) return;
+			for (const card of cards) {
+				await target.give(card, player, true);
+				if (player.canEquip(card, true)) await player.equip(card);
+			}
+			game.log(player, "转移并装备了", target, "的防具牌和宝物牌");
+		},
+	},
+
+	qf_wzj_wuwang: {
+		audio: "ext:搬山道士/audio/skill:1",
+		enable: "phaseUse",
+		usable: 1,
+		filterCard() {
+			return false;
+		},
+		selectCard: -1,
+		selectTarget: 0,
+		filter(event, player) {
+			return game.hasPlayer((t) => t !== player && t.countCards("h") > 0);
+		},
+		async content(event, trigger, player) {
+			const others = game.filterPlayer((t) => t !== player && t.countCards("h") > 0);
+			const discarded = [];
+			for (const t of others) {
+				const res = await t.chooseToDiscard({
+					position: "h",
+					prompt: `无望：${get.translation(player)}令你弃置一张手牌`,
+					forced: true,
+				}).forResult();
+				if (res?.cards) discarded.push(...res.cards);
+			}
+			player.say("天津没希望了，江北没希望了！");
+			if (!discarded.length) return;
+			const pick = await player.chooseCardButton("无望：获得其中一张牌", true, discarded)
+				.set("ai", (button) => get.buttonValue(button)).forResult();
+			const card = pick.links?.[0];
+			if (!card) return;
+			await player.gain(card, "gain2");
+			game.log(player, "无望：获得", card);
+			const choice = await player.chooseControl(["当作【无中生有】使用", "不使用"])
+				.set("prompt", "无望：是否将获得的牌当作【无中生有】使用？")
+				.set("ai", () => "当作【无中生有】使用")
+				.forResult();
+			if (choice.control !== "当作【无中生有】使用") return;
+			await player.useCard(get.autoViewAs({ name: "wuzhong" }, [card]), [card], "qf_wzj_wuwang");
+		},
+		ai: {
+			order: 5,
+			result: {
+				player: 2,
+			},
+		},
+	},
+
+	// 野驴：主公技，参照官方「激将」的 useCardBegin/respondBegin 架构
+	qf_wzj_yelu: {
+		audio: "ext:搬山道士/audio/skill:2",
+		zhuSkill: true,
+		enable: ["chooseToUse", "chooseToRespond"],
+		viewAs: { name: "sha" },
+		filterCard() {
+			return false;
+		},
+		selectCard: -1,
+		position: "h",
+		group: ["qf_wzj_yelu_force", "qf_wzj_yelu_after", "qf_wzj_yelu_end"],
+		filter(event, player) {
+			if (!player.hasZhuSkill("qf_wzj_yelu") || event.qf_wzj_yelu) return false;
+			return game.hasPlayer((t) =>
+				t !== player && t.group !== player.group && t.storage.qf_wzj_yelu_forced !== game.phaseNumber
+			);
+		},
+		ai: {
+			order() {
+				return get.order({ name: "sha" }) + 0.3;
+			},
+			respondSha: true,
+			skillTagFilter(player) {
+				if (!player.hasZhuSkill("qf_wzj_yelu")) return false;
+				return game.hasPlayer((t) =>
+					t !== player && t.group !== player.group && t.storage.qf_wzj_yelu_forced !== game.phaseNumber
+				);
+			},
+		},
+	},
+	qf_wzj_yelu_force: {
+		sub: true,
+		sourceSkill: "qf_wzj_yelu",
+		trigger: { player: ["useCardBegin", "respondBegin"] },
+		filter(event, player) {
+			return event.skill === "qf_wzj_yelu";
+		},
+		forced: true,
+		async content(event, trigger, player) {
+			delete trigger.skill;
+			const parent = trigger.getParent();
+			if (!parent) return;
+			parent.set("qf_wzj_yelu", true);
+			const choice = await player.chooseTarget({
+				prompt: "野驴：选择一名其他势力角色替你使用或打出【杀】",
+				filterTarget(card, p, target) {
+					return target !== p && target.group !== p.group && target.storage.qf_wzj_yelu_forced !== game.phaseNumber;
+				},
+				ai(target) {
+					return get.attitude(player, target) < 0 ? 2 : -2;
+				},
+			}).forResult();
+			if (!choice.bool || !choice.targets?.length) {
+				player.addTempSkill("qf_wzj_yelu_block");
+				trigger.cancel();
+				parent.goto(0);
+				return;
+			}
+			const target = choice.targets[0];
+			target.storage.qf_wzj_yelu_forced = game.phaseNumber;
+			player.popup("野驴");
+			player.say("时间像一头野驴啊，跑起来就不停！");
+			const next = target.chooseToRespond({
+				prompt: `野驴：请替${get.translation(player)}使用或打出一张【杀】，否则受到1点伤害`,
+				filterCard(card2, p2) {
+					return get.name(card2) === "sha" && lib.filter.cardRespondable(card2, p2);
+				},
+				ai() {
+					const evt = get.event();
+					return get.attitude(evt.player, evt.source) - 2;
+				},
+			});
+			next.set("source", player);
+			next.set("qf_wzj_yelu", true);
+			next.set("skillwarn", `替${get.translation(player)}打出一张【杀】`);
+			next.noOrdering = true;
+			next.autochoose = lib.filter.autoRespondSha;
+			const { bool, card, cards: cards2 } = await next.forResult();
+			if (bool) {
+				trigger.card = card;
+				trigger.cards = cards2;
+				trigger.throw = false;
+				trigger.qf_wzj_yeluForced = target;
+				trigger.qf_wzj_yeluDamaged = false;
+				return;
+			}
+			// 无来源伤害：技能描述未指定伤害来源，避免误触发吴敬中的造成伤害相关效果
+			await target.damage({ num: 1, nosource: true, nocard: true });
+			game.log(target, "野驴：无法替", player, "使用或打出【杀】，受到1点伤害");
+			player.addTempSkill("qf_wzj_yelu_block");
+			trigger.cancel();
+			parent.goto(0);
+		},
+	},
+	qf_wzj_yelu_after: {
+		sub: true,
+		sourceSkill: "qf_wzj_yelu",
+		trigger: { global: "damageEnd" },
+		forced: true,
+		filter(event, player) {
+			const useEvt = event.getParent("useCard");
+			return !!useEvt?.qf_wzj_yeluForced && !useEvt.qf_wzj_yeluDamaged;
+		},
+		content(event, trigger, player) {
+			const useEvt = trigger.getParent("useCard");
+			if (useEvt) useEvt.qf_wzj_yeluDamaged = true;
+		},
+	},
+	qf_wzj_yelu_end: {
+		sub: true,
+		sourceSkill: "qf_wzj_yelu",
+		trigger: { player: ["useCardAfter", "respondAfter"] },
+		forced: true,
+		filter(event, player) {
+			return !!event.qf_wzj_yeluForced && !event.qf_wzj_yeluSettled;
+		},
+		async content(event, trigger, player) {
+			trigger.qf_wzj_yeluSettled = true;
+			const target = trigger.qf_wzj_yeluForced;
+			if (trigger.qf_wzj_yeluDamaged) {
+				await player.draw();
+				game.log(player, "野驴：此【杀】造成伤害，摸一张牌");
+			} else if (!target.isAlive()) {
+				return;
+			} else if (target.countCards("h") > 0) {
+				await target.chooseToDiscard({
+					position: "h",
+					prompt: "野驴：此【杀】未造成伤害，须弃置一张手牌",
+					forced: true,
+				}).forResult();
+				game.log(target, "野驴：弃置一张手牌");
+			} else {
+				await target.turnOver(true);
+				game.log(target, "野驴：没有手牌，武将牌横置");
+			}
+		},
+	},
+	qf_wzj_yelu_block: {
+		trigger: { global: ["useCardAfter", "useSkillAfter", "phaseAfter"] },
+		silent: true,
+		charlotte: true,
+		sourceSkill: "qf_wzj_yelu",
+		filter(event, player) {
+			return event.skill !== "qf_wzj_yelu";
+		},
+		async content(event, trigger, player) {
+			player.removeSkill("qf_wzj_yelu_block");
 		},
 	},
 

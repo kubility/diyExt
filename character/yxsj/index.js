@@ -8,6 +8,11 @@ game.import("character", function () {
 	return {
 		name: "yxsj",
 		character,
+		characterTitle: {
+			baolian: "宿命注孕",
+			yixing: "破体而出",
+			yixing2: "成熟期",
+		},
 		characterIntro,
 		skill,
 		translate,

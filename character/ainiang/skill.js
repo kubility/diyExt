@@ -202,9 +202,7 @@ H.makeMcpCopySkill = function (baseName) {
 			}
 		},
 	};
-	lib.translate[id] = get.translation(baseName);
-	// 引擎角色面板对技能名强制 slice(0,2)，不设 _ab 会把 3 字以上技能名截断
-	lib.translate[id + "_ab"] = "【MCP·" + get.translation(baseName) + "】";
+	lib.translate[id] = "MCP·" + String(get.translation(baseName));
 	lib.translate[id + "_info"] = lib.translate[baseName + "_info"] || "";
 	return id;
 };
@@ -316,7 +314,6 @@ const skill = {
 					for (const defId of _status.ainiangMcpDefs || []) {
 						delete lib.skill[defId];
 						delete lib.translate[defId];
-						delete lib.translate[defId + "_ab"];
 						delete lib.translate[defId + "_info"];
 						if (lib.ainiang.mcpBases) delete lib.ainiang.mcpBases[defId];
 					}
