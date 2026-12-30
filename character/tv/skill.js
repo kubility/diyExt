@@ -2251,21 +2251,23 @@ const skill = {
 		filter(event, player) {
 			return event.player !== player && player.countDiscardableCards(player, "he") > 0;
 		},
-		check(event, player) {
-			return get.effect(player, event.card, event.player, player) < 0;
-		},
 		async cost(event, trigger, player) {
+			// 引擎在定义了 cost 时不会走 chooseBool/check，须由 chooseToDiscard 自身允许取消
+			// 注意：不能加 chooseonly，否则 chooseToDiscard 会跳过 player.discard，牌根本没弃掉
 			event.result = await player.chooseToDiscard({
 				prompt: get.prompt("qf_wzj_duzhao"),
 				position: "he",
-				forced: true,
-			}).set("ai", (card) => 6 - get.value(card)).forResult();
+			}).set("ai", (card) =>
+				get.effect(player, trigger.card, trigger.player, player) < 0 ? 6 - get.value(card) : -1
+			).forResult();
 		},
 		async content(event, trigger, player) {
 			const source = trigger.player;
-			// 官方「令此牌对自己无效」写法：从目标列表与待触发目标列表中移除
-			trigger.targets.remove(player);
-			trigger.getParent().triggeredTargets4?.remove(player);
+			// 官方「令此牌对自己无效」写法：从父 useCard 事件的目标列表与待触发目标列表中移除
+			const evt = trigger.getParent();
+			if (!evt) return;
+			evt.targets.remove(player);
+			evt.triggeredTargets4?.remove(player);
 			trigger.untrigger();
 			player.say("峨眉峰，还他妈独照，颇具浪漫主义气质啊！");
 			game.log(player, "发动【独照】，令", source, "使用的", trigger.card, "对自己无效");
@@ -2279,7 +2281,7 @@ const skill = {
 				position: "h",
 				visible: true,
 				forced: false,
-				prompt: "独照：选择一张锦囊牌交给一名其他角色",
+				prompt: "独照：选择一张锦囊牌，交给除该角色外的一名角色",
 				filterButton(button) {
 					return get.type2(button.link) === "trick";
 				},
@@ -2449,7 +2451,15 @@ const skill = {
 				.set("ai", () => "当作【无中生有】使用")
 				.forResult();
 			if (choice.control !== "当作【无中生有】使用") return;
-			await player.useCard(get.autoViewAs({ name: "wuzhong" }, [card]), [card], "qf_wzj_wuwang");
+			// useCard 参数依次是 card / cards / targets / skill：
+			// 必须把 [player] 作为 targets 传入，否则 useCard 在 step12 因 targets 为空直接 return，无中生有完全不生效；
+			// 同时显式传 [card] 作为 cards，确保获得的那张实体牌被正常弃置消费。
+			await player.useCard(
+				get.autoViewAs({ name: "wuzhong", isCard: true }, [card]),
+				[card],
+				[player],
+				"qf_wzj_wuwang"
+			);
 		},
 		ai: {
 			order: 5,
@@ -2460,6 +2470,7 @@ const skill = {
 	},
 
 	// 野驴：主公技，参照官方「激将」的 useCardBegin/respondBegin 架构
+	// 覆盖 chooseToUse/chooseToRespond 两个时机：自己回合使用【杀】，以及非自己回合（决斗/南蛮等）打出【杀】
 	qf_wzj_yelu: {
 		audio: "ext:搬山道士/audio/skill:2",
 		zhuSkill: true,
@@ -2468,9 +2479,13 @@ const skill = {
 		filterCard() {
 			return false;
 		},
+		// 覆盖 chooseToUse 默认的 lib.filter.filterTarget，跳过 targetInRange 的距离/攻击范围判定，
+		// 野驴视为的【杀】全场角色均可指定为目标（仅保留目标合法性校验）
+		filterTarget(card, player, target) {
+			return lib.filter.targetEnabledx(card, player, target);
+		},
 		selectCard: -1,
-		position: "h",
-		group: ["qf_wzj_yelu_force", "qf_wzj_yelu_after", "qf_wzj_yelu_end"],
+		group: ["qf_wzj_yelu_force", "qf_wzj_yelu_after"],
 		filter(event, player) {
 			if (!player.hasZhuSkill("qf_wzj_yelu") || event.qf_wzj_yelu) return false;
 			return game.hasPlayer((t) =>
@@ -2502,6 +2517,8 @@ const skill = {
 			delete trigger.skill;
 			const parent = trigger.getParent();
 			if (!parent) return;
+			// 官方「激将」同款防重入标记，挂在本次 chooseToUse/chooseToRespond 事件上，
+			// 不会锁定整个回合（不像上一版 addTempSkill 那样锁死出牌阶段）
 			parent.set("qf_wzj_yelu", true);
 			const choice = await player.chooseTarget({
 				prompt: "野驴：选择一名其他势力角色替你使用或打出【杀】",
@@ -2513,23 +2530,33 @@ const skill = {
 				},
 			}).forResult();
 			if (!choice.bool || !choice.targets?.length) {
-				player.addTempSkill("qf_wzj_yelu_block");
 				trigger.cancel();
-				parent.goto(0);
 				return;
 			}
 			const target = choice.targets[0];
+			// 每回合每名角色至多被强制一次；game.phaseNumber 在每个角色的回合开始时递增，
+			// 因此非自己回合发动野驴时也按当前回合单独计数
 			target.storage.qf_wzj_yelu_forced = game.phaseNumber;
 			player.popup("野驴");
 			player.say("时间像一头野驴啊，跑起来就不停！");
+			// 描述为「强制」：只有确实无法替你使用或打出【杀】（无可用杀，与引擎 autoRespondSha 同口径）
+			// 才受到 1 点伤害；手里有杀则必须打出，不能主动放弃来躲避
+			if (!target.hasSha("respond")) {
+				await target.damage({ num: 1, nosource: true, nocard: true });
+				game.log(target, "野驴：无法替", player, "使用或打出【杀】，受到1点伤害");
+				// 「受到1点伤害」即为本次强制的完整结算；取消本次视为杀，
+				// 让上层 chooseToUse/chooseToRespond 自然回到正常出牌/响应流程，
+				// 不再额外塞一个 chooseToRespond 替吴敬中补出杀
+				trigger.cancel();
+				return;
+			}
 			const next = target.chooseToRespond({
-				prompt: `野驴：请替${get.translation(player)}使用或打出一张【杀】，否则受到1点伤害`,
+				prompt: `野驴：请替${get.translation(player)}使用或打出一张【杀】`,
 				filterCard(card2, p2) {
 					return get.name(card2) === "sha" && lib.filter.cardRespondable(card2, p2);
 				},
-				ai() {
-					const evt = get.event();
-					return get.attitude(evt.player, evt.source) - 2;
+				ai(card2) {
+					return get.name(card2) === "sha" ? 5 : -1;
 				},
 			});
 			next.set("source", player);
@@ -2537,21 +2564,58 @@ const skill = {
 			next.set("skillwarn", `替${get.translation(player)}打出一张【杀】`);
 			next.noOrdering = true;
 			next.autochoose = lib.filter.autoRespondSha;
+			next.forced = true;
 			const { bool, card, cards: cards2 } = await next.forResult();
-			if (bool) {
-				trigger.card = card;
-				trigger.cards = cards2;
-				trigger.throw = false;
-				trigger.qf_wzj_yeluForced = target;
-				trigger.qf_wzj_yeluDamaged = false;
+			if (!bool) {
+				// 异常情况下（如被禁止出杀）仍按「无法替你使用或打出」处理
+				await target.damage({ num: 1, nosource: true, nocard: true });
+				game.log(target, "野驴：无法替", player, "使用或打出【杀】，受到1点伤害");
+				trigger.cancel();
 				return;
 			}
-			// 无来源伤害：技能描述未指定伤害来源，避免误触发吴敬中的造成伤害相关效果
-			await target.damage({ num: 1, nosource: true, nocard: true });
-			game.log(target, "野驴：无法替", player, "使用或打出【杀】，受到1点伤害");
-			player.addTempSkill("qf_wzj_yelu_block");
-			trigger.cancel();
-			parent.goto(0);
+			trigger.card = card;
+			trigger.cards = cards2;
+			trigger.throw = false;
+			trigger.qf_wzj_yeluDamaged = false;
+			trigger.qf_wzj_yeluSettled = false;
+			// 结算宿主：
+			// - 使用【杀】（含自己回合、借刀杀人等非自己回合的使用）：挂在 useCard 之后，伤害已结算完；
+			// - 打出【杀】（决斗 juedou / 南蛮入侵等）：挂在 chooseToRespond 的上层事件之后。
+			//   注意 respond.parent 是 chooseToRespond，不是 juedou/useCard，必须再取一层 parent。
+			const settleHost = trigger.name === "useCard" ? trigger : parent.getParent();
+			if (settleHost) {
+				if (!Array.isArray(settleHost.qf_wzj_yeluPending)) {
+					settleHost.qf_wzj_yeluPending = [];
+				}
+				settleHost.qf_wzj_yeluPending.push(trigger);
+				// 引擎 insertAfter(content, map) 的 map 无默认值，必须传 {}，
+				// 否则 Object.entries(undefined) 抛 Cannot convert undefined or null to object
+				settleHost.insertAfter(async () => {
+					trigger.qf_wzj_yeluSettled = true;
+					if (Array.isArray(settleHost.qf_wzj_yeluPending)) {
+						settleHost.qf_wzj_yeluPending.remove(trigger);
+					}
+					if (trigger.qf_wzj_yeluDamaged) {
+						if (player.isAlive()) {
+							await player.draw();
+							game.log(player, "野驴：此【杀】造成伤害，摸一张牌");
+						}
+					} else if (target.isAlive()) {
+						if (target.countCards("h") > 0) {
+							await target.chooseToDiscard({
+								position: "h",
+								prompt: "野驴：此【杀】未造成伤害，须弃置一张手牌",
+								forced: true,
+							}).forResult();
+							game.log(target, "野驴：弃置一张手牌");
+						} else {
+							// 横置是 link(true)，turnOver(true) 是翻面
+							await target.link(true);
+							game.log(target, "野驴：没有手牌，武将牌横置");
+						}
+					}
+				}, {});
+			}
 		},
 	},
 	qf_wzj_yelu_after: {
@@ -2560,53 +2624,21 @@ const skill = {
 		trigger: { global: "damageEnd" },
 		forced: true,
 		filter(event, player) {
-			const useEvt = event.getParent("useCard");
-			return !!useEvt?.qf_wzj_yeluForced && !useEvt.qf_wzj_yeluDamaged;
+			const host = event.getParent((e) => Array.isArray(e.qf_wzj_yeluPending) && e.qf_wzj_yeluPending.length > 0);
+			if (!host || !Array.isArray(host.qf_wzj_yeluPending)) return false;
+			return host.qf_wzj_yeluPending.some((forceEvt) =>
+				!!forceEvt && !forceEvt.qf_wzj_yeluSettled && !forceEvt.qf_wzj_yeluDamaged &&
+				forceEvt.name === "useCard" && event.getParent("useCard") === forceEvt
+			);
 		},
 		content(event, trigger, player) {
-			const useEvt = trigger.getParent("useCard");
-			if (useEvt) useEvt.qf_wzj_yeluDamaged = true;
-		},
-	},
-	qf_wzj_yelu_end: {
-		sub: true,
-		sourceSkill: "qf_wzj_yelu",
-		trigger: { player: ["useCardAfter", "respondAfter"] },
-		forced: true,
-		filter(event, player) {
-			return !!event.qf_wzj_yeluForced && !event.qf_wzj_yeluSettled;
-		},
-		async content(event, trigger, player) {
-			trigger.qf_wzj_yeluSettled = true;
-			const target = trigger.qf_wzj_yeluForced;
-			if (trigger.qf_wzj_yeluDamaged) {
-				await player.draw();
-				game.log(player, "野驴：此【杀】造成伤害，摸一张牌");
-			} else if (!target.isAlive()) {
-				return;
-			} else if (target.countCards("h") > 0) {
-				await target.chooseToDiscard({
-					position: "h",
-					prompt: "野驴：此【杀】未造成伤害，须弃置一张手牌",
-					forced: true,
-				}).forResult();
-				game.log(target, "野驴：弃置一张手牌");
-			} else {
-				await target.turnOver(true);
-				game.log(target, "野驴：没有手牌，武将牌横置");
+			const host = trigger.getParent((e) => Array.isArray(e.qf_wzj_yeluPending) && e.qf_wzj_yeluPending.length > 0);
+			if (!host || !Array.isArray(host.qf_wzj_yeluPending)) return;
+			for (const forceEvt of host.qf_wzj_yeluPending) {
+				if (forceEvt && forceEvt.name === "useCard" && trigger.getParent("useCard") === forceEvt) {
+					forceEvt.qf_wzj_yeluDamaged = true;
+				}
 			}
-		},
-	},
-	qf_wzj_yelu_block: {
-		trigger: { global: ["useCardAfter", "useSkillAfter", "phaseAfter"] },
-		silent: true,
-		charlotte: true,
-		sourceSkill: "qf_wzj_yelu",
-		filter(event, player) {
-			return event.skill !== "qf_wzj_yelu";
-		},
-		async content(event, trigger, player) {
-			player.removeSkill("qf_wzj_yelu_block");
 		},
 	},
 

@@ -18,8 +18,6 @@ const translate = {
 	qf_wzj_yelu_info: "主公技。当你需要使用或打出【杀】时，你可以强制一名其他势力角色替你使用或打出；若其无法替你使用或打出，其受到1点伤害。若该【杀】未造成伤害，其弃置一张手牌；若其没有手牌，则将其武将牌横置。若该【杀】造成伤害，你摸一张牌。每回合每名角色至多被强制一次。",
 	qf_wzj_yelu_force: "野驴",
 	qf_wzj_yelu_after: "野驴",
-	qf_wzj_yelu_end: "野驴",
-	qf_wzj_yelu_block: "野驴",
 	fdb_yingzhao: "鹰爪",
 	fdb_yingzhao_info: "出牌阶段限一次，你可以弃置一张手牌，对一名其他角色造成1点伤害。若其体力不大于你，你摸一张牌；否则你本回合不能再使用【杀】。",
 	fdb_jiemeng: "解梦",
